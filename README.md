@@ -24,6 +24,10 @@ Optional development fixture: set NODE_ENV=development, SEED_EMAIL and a strong 
 
 ## Verification
 
+Project creation supports an optional client work order (PDF, PNG or JPEG, up to 10 MB) and an optional precise client site location. Work orders use the private document upload and scan flow. Budget can be left blank and defaults to zero.
+
+For the embedded Google Maps location picker, set `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` in the root `.env` before building/restarting the web app. Enable Maps JavaScript API and Places API (New), with billing and browser domain restrictions. Without a key, users can copy coordinates from Google Maps and enter them manually. Punch-in/out records save distance and GPS accuracy comparisons against a 100 m site radius; attendance reports show within-site, outside-site, uncertain or unconfigured results. This is a GPS-based attendance aid, not a guarantee of physical presence. Existing visits keep their original data.
+
 ```sh
 # Set TEST_DATABASE_URL to a MongoDB database whose name ends in _test.
 # Run pnpm db:push with DATABASE_URL set to that same URI before testing.

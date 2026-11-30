@@ -201,6 +201,7 @@ model Project {
   state          String          @default("")
   country        String          @default("India")
   mapUrl         String?
+  siteLocation   Json?
   startDate      DateTime?
   targetDate     DateTime?
   actualDate     DateTime?

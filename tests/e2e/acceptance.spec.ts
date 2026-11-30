@@ -92,9 +92,7 @@ test("organization completes setup, import, receipt, independent installation ap
   modal = page.getByRole("dialog");
   await modal.getByLabel("Project name").fill("Bagmane Capital Tech Park");
   await modal.getByLabel("Project code").fill("BCTP");
-  await modal
-    .getByLabel("Client", { exact: false })
-    .selectOption({ label: "Bagmane" });
+  await modal.getByLabel(/^Client \*/).selectOption({ label: "Bagmane" });
   await modal.getByLabel("City").fill("Bangalore");
   await modal.getByRole("button", { name: "Confirm & save" }).click();
   await expect(modal).not.toBeVisible();

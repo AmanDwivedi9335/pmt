@@ -1936,3 +1936,19 @@ td {
 .board-section p {
   color: inherit;
 }
+
+.project-location-picker {
+  min-width: 0;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #dce4e1;
+  border-radius: 8px;
+}
+.project-location-picker legend {
+  font-weight: 600;
+  font-size: 12px;
+}
+.project-location-picker > a {
+  display: inline-block;
+  margin-right: 12px;
+}

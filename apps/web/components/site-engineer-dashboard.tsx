@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Camera, Clock, MapPin, Upload } from "lucide-react";
 import { Button } from "@pmt/ui";
+import SiteVerification, { type AttendancePoint } from "./site-verification";
 import {
   attachmentSizeLimit,
   siteMediaTypes,
@@ -14,7 +15,7 @@ import {
 } from "@pmt/shared";
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
-type Point = { latitude: number; longitude: number; accuracy: number };
+type Point = AttendancePoint;
 type Visit = {
   id: string;
   punchedInAt: string;
@@ -84,6 +85,7 @@ function PunchDetails({
           {point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}
           {" · "}±{Math.round(point.accuracy)} m
         </small>
+        <SiteVerification point={point} />
       </dd>
     </div>
   );

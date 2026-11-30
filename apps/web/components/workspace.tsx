@@ -1,5 +1,11 @@
 "use client";
-import { useState, useEffect, useCallback, type FormEvent } from "react";
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  type FormEvent,
+} from "react";
 import {
   Building2,
   LayoutDashboard,
@@ -54,6 +60,12 @@ import {
 import { Button, Modal } from "@pmt/ui";
 import SiteEngineerDashboard from "./site-engineer-dashboard";
 import AttendanceReport from "./attendance-report";
+import ProjectLocationPicker from "./project-location-picker";
+import {
+  documentTypes,
+  attachmentSizeLimit,
+  type SiteLocation,
+} from "@pmt/shared";
 type Api = (
   path: string,
   method?: string,
@@ -78,6 +90,8 @@ type FormSpec = {
   method?: string;
   build?: (v: any) => any;
   onSaved?: () => void;
+  projectCreation?: boolean;
+  canUploadWorkOrder?: boolean;
 };
 const tabs = [
   "Overview",
@@ -356,6 +370,8 @@ export default function Workspace({
     setForm({
       title: "Create a project",
       path: "projects",
+      projectCreation: true,
+      canUploadWorkOrder: can("document.manage"),
       fields: [
         { name: "name", label: "Project name" },
         { name: "code", label: "Project code" },
@@ -381,9 +397,9 @@ export default function Workspace({
         },
         {
           name: "budget",
-          label: "Budget",
+          label: "Budget (optional)",
           type: "number",
-          defaultValue: "0",
+          required: false,
           step: "0.01",
         },
         {
@@ -1755,6 +1771,15 @@ export default function Workspace({
                     <span>
                       Contract <b>{money(detail.contractValue)}</b>
                     </span>
+                    {detail.siteLocation && (
+                      <a
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href={`https://www.google.com/maps/search/?api=1&query=${detail.siteLocation.latitude},${detail.siteLocation.longitude}`}
+                      >
+                        View client site on Google Maps
+                      </a>
+                    )}
                   </div>
                   <div className="section-heading">
                     <h2>Material progress</h2>
@@ -3112,6 +3137,10 @@ function OperationForm({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [key] = useState(() => crypto.randomUUID());
+  const [site, setSite] = useState<SiteLocation | null>(null);
+  const [workOrder, setWorkOrder] = useState<File | null>(null);
+  const [createdProject, setCreatedProject] = useState<string | null>(null);
+  const pendingUpload = useRef<{ file: File; id: string } | null>(null);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -3120,12 +3149,48 @@ function OperationForm({
     for (const f of spec.fields)
       if (f.required === false && values[f.name] === "") delete values[f.name];
     try {
-      await api(
-        spec.path,
-        spec.method || "POST",
-        spec.build ? spec.build(values) : values,
-        key,
-      );
+      if (
+        workOrder &&
+        (!documentTypes.some((type) => type === workOrder.type) ||
+          workOrder.size < 1 ||
+          workOrder.size > attachmentSizeLimit(workOrder.type) ||
+          workOrder.name.length > 180)
+      ) {
+        throw new Error(
+          "Choose a PDF, PNG or JPEG up to 10 MB with a filename under 181 characters.",
+        );
+      }
+      if (spec.projectCreation && site) {
+        values.siteLocation = site as any;
+        values.mapUrl = `https://www.google.com/maps/search/?api=1&query=${site.latitude},${site.longitude}`;
+      }
+      const saved = createdProject
+        ? { id: createdProject }
+        : await api(
+            spec.path,
+            spec.method || "POST",
+            spec.build ? spec.build(values) : values,
+            key,
+          );
+      if (spec.projectCreation && workOrder) {
+        setCreatedProject(saved.id);
+        const base = `projects/${saved.id}/documents`;
+        if (pendingUpload.current?.file !== workOrder) {
+          const auth = await api(`${base}/upload`, "POST", {
+            name: `Client work order - ${workOrder.name}`,
+            mimeType: workOrder.type,
+            size: workOrder.size,
+          });
+          const upload = await fetch(auth.url, {
+            method: "PUT",
+            headers: { "Content-Type": workOrder.type },
+            body: workOrder,
+          });
+          if (!upload.ok) throw new Error("Work order upload failed");
+          pendingUpload.current = { file: workOrder, id: auth.id };
+        }
+        await api(`${base}/${pendingUpload.current!.id}/complete`, "POST");
+      }
       onDone();
     } catch (e) {
       setError((e as Error).message);
@@ -3146,43 +3211,86 @@ function OperationForm({
           state and eligible quantities.
         </p>
       )}
-      <div className="form-grid">
-        {spec.fields.map((f) => (
-          <label key={f.name}>
-            {f.label}
-            {f.required === false ? "" : " *"}
-            {f.options ? (
-              <select
-                name={f.name}
-                required={f.required !== false}
-                defaultValue={f.defaultValue ?? ""}
-              >
-                <option value="">Choose…</option>
-                {f.options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                name={f.name}
-                type={f.type || "text"}
-                autoComplete={
-                  f.name === "password" ? "new-password" : undefined
-                }
-                minLength={f.name === "password" ? 12 : undefined}
-                maxLength={f.name === "password" ? 128 : undefined}
-                required={f.required !== false}
-                defaultValue={f.defaultValue}
-                step={f.step || "1"}
-                min={f.type === "number" ? 0 : undefined}
-              />
-            )}
-            <small>{f.hint}</small>
-          </label>
-        ))}
-      </div>
+      {createdProject && (
+        <p role="status">
+          Project created. Retry the work order upload, or clear the file and
+          save to finish.
+        </p>
+      )}
+      <fieldset
+        disabled={busy || !!createdProject}
+        style={{ border: 0, padding: 0, margin: 0 }}
+      >
+        <div className="form-grid">
+          {spec.fields.map((f) => (
+            <label key={f.name}>
+              {f.label}
+              {f.required === false ? "" : " *"}
+              {f.options ? (
+                <select
+                  name={f.name}
+                  required={f.required !== false}
+                  defaultValue={f.defaultValue ?? ""}
+                >
+                  <option value="">Choose…</option>
+                  {f.options.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  name={f.name}
+                  type={f.type || "text"}
+                  autoComplete={
+                    f.name === "password" ? "new-password" : undefined
+                  }
+                  minLength={f.name === "password" ? 12 : undefined}
+                  maxLength={f.name === "password" ? 128 : undefined}
+                  required={f.required !== false}
+                  defaultValue={f.defaultValue}
+                  step={f.step || "1"}
+                  min={f.type === "number" ? 0 : undefined}
+                />
+              )}
+              <small>{f.hint}</small>
+            </label>
+          ))}
+        </div>
+        {spec.projectCreation && (
+          <ProjectLocationPicker
+            value={site}
+            onChange={setSite}
+            disabled={busy || !!createdProject}
+          />
+        )}
+      </fieldset>
+      {spec.projectCreation && spec.canUploadWorkOrder && (
+        <label>
+          Client work order (optional)
+          <input
+            type="file"
+            accept=".pdf,.png,.jpg,.jpeg"
+            disabled={busy}
+            onChange={(e) => setWorkOrder(e.target.files?.[0] ?? null)}
+          />
+          <small>
+            PDF, PNG or JPEG, up to 10 MB. Saved in project documents after
+            upload checks.
+          </small>
+        </label>
+      )}
+      {createdProject && workOrder && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => setWorkOrder(null)}
+        >
+          Clear work order selection
+        </Button>
+      )}
       <div className="form-actions">
         <Button
           type="button"

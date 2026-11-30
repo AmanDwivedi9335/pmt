@@ -7,6 +7,7 @@ function resolveWebSettings(settings, inherited, mode) {
     "API_INTERNAL_URL",
     "API_PORT",
     "WEB_PORT",
+    "NEXT_PUBLIC_GOOGLE_MAPS_API_KEY",
   ]) {
     if (env[key] === undefined && settings[key] !== undefined)
       env[key] = settings[key];

@@ -9,7 +9,7 @@ import {
   Req,
 } from "@nestjs/common";
 import { ApiTags } from "@nestjs/swagger";
-import { uuid, z } from "@pmt/shared";
+import { uuid, z, verifySiteLocation } from "@pmt/shared";
 import type { Request } from "express";
 import type { Prisma } from "@prisma/client";
 import { Db } from "./db";
@@ -131,13 +131,16 @@ export class SiteVisitsController {
         throw new ConflictException("You are already punched in");
       const project = await tx.project.findFirst({
         where: { ...this.security.projectFilter(ctx), id: projectId },
-        select: { id: true, code: true, name: true },
+        select: { id: true, code: true, name: true, siteLocation: true },
       });
       if (!project) throw new ForbiddenException("Project access denied");
       const visit = await tx.siteVisit.create({
         data: {
           ...owner(ctx),
-          punchInLocation: point,
+          punchInLocation: {
+            ...point,
+            verification: verifySiteLocation(point, project.siteLocation),
+          },
           punchedOutAt: null,
           punchProjectId: projectId,
           projectIds: [projectId],
@@ -178,9 +181,21 @@ export class SiteVisitsController {
           latest.punchedInAt,
         );
       }
+      const project = latest.punchProjectId
+        ? await tx.project.findFirst({
+            where: { id: latest.punchProjectId, orgId: ctx.orgId },
+            select: { siteLocation: true },
+          })
+        : null;
       const visit = await tx.siteVisit.update({
         where: { id: visitId },
-        data: { punchedOutAt: new Date(), punchOutLocation: point },
+        data: {
+          punchedOutAt: new Date(),
+          punchOutLocation: {
+            ...point,
+            verification: verifySiteLocation(point, project?.siteLocation),
+          },
+        },
       });
       await audit(tx, ctx, "site-visit.punched-out", visit.id, {
         projectId: latest.punchProjectId,

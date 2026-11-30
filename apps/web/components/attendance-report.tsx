@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@pmt/ui";
 import { attendanceTimeZone } from "@pmt/shared";
+import SiteVerification, { type AttendancePoint } from "./site-verification";
 
 type Period = "daily" | "monthly";
 type Filters = {
@@ -10,7 +11,7 @@ type Filters = {
   search: string;
 };
 type Project = { id: string; code: string; name: string };
-type Point = { latitude: number; longitude: number; accuracy: number };
+type Point = AttendancePoint;
 type Totals = {
   visits: number;
   open: number;
@@ -87,6 +88,7 @@ function Punch({ value, point }: { value: string; point?: Point | null }) {
           {Math.round(point.accuracy)} m
         </small>
       )}
+      {point && <SiteVerification point={point} />}
     </>
   );
 }

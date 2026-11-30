@@ -30,6 +30,7 @@ Receipts, returns, purchase orders, dispatches, installation creation/transition
 - GET/POST `/clients`; PATCH `/clients/:id` supports soft archival.
 - GET `/projects?page=1&pageSize=50&search=...&status=ACTIVE` returns rows,total,page,pageSize (max 100).
 - POST `/projects`: clientId, code, name, city, optional descriptive/date/financial fields.
+- Project `budget` may be omitted or sent as an empty string and defaults to `"0"`. Optional `siteLocation` is a complete `{latitude, longitude}` numeric pair, bounded to ±90/±180 degrees. The project creation form uploads an optional client work order through the existing private document endpoints after the project is saved; failed upload confirmation can be retried without creating another project or uploaded document.
 - GET/PATCH `/projects/:id`; patch requires current integer version.
 - POST `/projects/:id/status`: status, version, reason. Historical closed/cancelled projects are locked.
 - POST `/projects/:id/members`: membershipId, remove (default false).

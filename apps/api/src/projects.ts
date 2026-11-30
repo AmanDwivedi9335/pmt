@@ -24,6 +24,7 @@ import {
   projectTransitions,
   email,
   Decimal,
+  siteLocation,
 } from "@pmt/shared";
 const text = z.string().trim().min(1).max(200);
 const date = day.transform((v) => new Date(v));
@@ -37,10 +38,11 @@ const projectInput = z.object({
   state: z.string().max(100).default(""),
   country: text.default("India"),
   mapUrl: z.string().url().optional(),
+  siteLocation: siteLocation.optional(),
   startDate: date.optional(),
   targetDate: date.optional(),
   manager: z.string().max(100).default(""),
-  budget: money.default("0"),
+  budget: z.preprocess((v) => (v === "" ? undefined : v), money.default("0")),
   contractValue: money.default("0"),
   remarks: z.string().max(4000).default(""),
 });

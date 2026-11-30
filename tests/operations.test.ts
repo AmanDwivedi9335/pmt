@@ -64,9 +64,35 @@ describe("phase 2 project vertical slice", () => {
       code: "BCTP",
       clientId: client.body.id,
       city: "Bangalore",
+      siteLocation: { latitude: 30.001, longitude: 77.042 },
     });
     expect(project.status, JSON.stringify(project.body)).toBe(201);
+    expect(project.body.budget).toBe("0");
+    expect(project.body.siteLocation).toEqual({
+      latitude: 30.001,
+      longitude: 77.042,
+    });
     projectId = project.body.id;
+    const blankBudget = await post("projects", {
+      name: "Budget pending",
+      code: "BUDGET-PENDING",
+      clientId: client.body.id,
+      city: "Bangalore",
+      budget: "",
+    });
+    expect(blankBudget.status).toBe(201);
+    expect(blankBudget.body.budget).toBe("0");
+    expect(
+      (
+        await post("projects", {
+          name: "Invalid location",
+          code: "INVALID-LOCATION",
+          clientId: client.body.id,
+          city: "Bangalore",
+          siteLocation: { latitude: 91, longitude: 0 },
+        })
+      ).status,
+    ).toBe(400);
     expect(
       (await post(`projects/${projectId}/sites`, { name: "Main site" })).status,
     ).toBe(201);
@@ -268,7 +294,15 @@ describe("phase 2 project vertical slice", () => {
     ]);
     const visit = punches.find((response) => response.status === 201).body
       .visit;
-    expect(visit.punchInLocation).toEqual(point);
+    expect(visit.punchInLocation).toEqual({
+      ...point,
+      verification: {
+        status: "WITHIN_SITE",
+        distanceMeters: 0,
+        radiusMeters: 100,
+        site: { latitude: 30.001, longitude: 77.042 },
+      },
+    });
     expect(visit.punchProjectId).toBe(projectId);
     expect(visit.projectIds).toEqual([projectId]);
     expect((await current()).body.project.id).toBe(projectId);
@@ -376,7 +410,14 @@ describe("phase 2 project vertical slice", () => {
       });
       expect(out.status).toBe(201);
       expect(out.body.visit.punchProjectId).toBe(projectId);
-      expect(out.body.visit.punchOutLocation).toEqual(departure);
+      expect(out.body.visit.punchOutLocation).toMatchObject({
+        ...departure,
+        verification: {
+          status: "OUTSIDE_SITE",
+          radiusMeters: 100,
+          site: { latitude: 30.001, longitude: 77.042 },
+        },
+      });
       expect(Date.parse(out.body.visit.punchedOutAt)).toBeGreaterThanOrEqual(
         Date.parse(visit.punchedInAt),
       );
@@ -1072,7 +1113,7 @@ describe("phase 7 collaboration and reporting", () => {
     expect(reminder.status).toBe(201);
     const dashboard = await get("dashboard");
     expect(dashboard.status).toBe(200);
-    expect(dashboard.body.totalProjects).toBe(1);
+    expect(dashboard.body.totalProjects).toBe(2);
     expect(dashboard.body.orderValue).toBe("260000.00");
     expect(dashboard.body.invoiced).toBe("4720.00");
     expect(dashboard.body.outstanding).toBe("3720.00");
