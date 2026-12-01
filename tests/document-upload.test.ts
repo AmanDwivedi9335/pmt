@@ -15,6 +15,7 @@ import {
 } from "../apps/api/src/collaboration";
 import { Db } from "../apps/api/src/db";
 import { Security } from "../apps/api/src/security";
+import { googleDrive } from "../apps/api/src/google-drive";
 
 const requireApi = createRequire(
   new URL("../apps/api/package.json", import.meta.url),
@@ -36,8 +37,10 @@ const row = {
   size: 4,
 };
 const db = {
+  project: { findFirstOrThrow: vi.fn() },
   document: { findFirst: vi.fn() },
   outbox: { findUnique: vi.fn() },
+  serial: vi.fn(),
 };
 const security = { context: vi.fn(), project: vi.fn() };
 @Module({
@@ -64,11 +67,16 @@ describe("authenticated document content upload", () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    send.mockReset();
     security.context.mockResolvedValue({ orgId: "org", userId: "user" });
     security.project.mockResolvedValue({ id: projectId });
     db.document.findFirst.mockResolvedValue({ ...row });
     db.outbox.findUnique.mockResolvedValue(null);
     send.mockResolvedValue({});
+    db.project.findFirstOrThrow.mockResolvedValue({
+      name: "Client site",
+      code: "CLIENT",
+    });
   });
   const upload = (
     bytes = Buffer.from("%PDF"),
@@ -97,6 +105,34 @@ describe("authenticated document content upload", () => {
     expect(response.status).toBe(503);
     expect(response.body.message).toContain("File storage is unavailable");
   });
+  it.each([row.objectKey, "gdrive:reserved-id:WORK_ORDERS"])(
+    "allows confirmation to be retried when metadata storage is unavailable (%s)",
+    async (objectKey) => {
+      db.document.findFirst.mockResolvedValue({ ...row, objectKey });
+      send.mockRejectedValueOnce(new Error("connection refused"));
+      const metadata = vi
+        .spyOn(googleDrive, "metadata")
+        .mockRejectedValue(new Error("Drive unavailable"));
+      try {
+        const response = await request(app.getHttpServer()).post(
+          `/projects/${projectId}/documents/${documentId}/complete`,
+        );
+        expect(response.status).toBe(503);
+        expect(response.body.message).toContain("Retry confirmation");
+        expect(db.serial).not.toHaveBeenCalled();
+      } finally {
+        metadata.mockRestore();
+      }
+    },
+  );
+  it("does not queue a scan when uploaded metadata differs from the authorization", async () => {
+    send.mockResolvedValueOnce({ ContentLength: 5, ContentType: row.mimeType });
+    const response = await request(app.getHttpServer()).post(
+      `/projects/${projectId}/documents/${documentId}/complete`,
+    );
+    expect(response.status).toBe(409);
+    expect(db.serial).not.toHaveBeenCalled();
+  });
   it("rejects missing or foreign upload authorizations", async () => {
     db.document.findFirst.mockResolvedValue(null);
     expect((await upload()).status).toBe(404);
@@ -107,8 +143,8 @@ describe("authenticated document content upload", () => {
     expect((await upload(Buffer.from("%PDF"), "image/png")).status).toBe(400);
     expect(send).not.toHaveBeenCalled();
   });
-  it("rejects files over 10 MiB before storage", async () => {
-    expect((await upload(Buffer.alloc(10 * 1024 * 1024 + 1))).status).toBe(413);
+  it("rejects general documents over 10 MiB before storage", async () => {
+    expect((await upload(Buffer.alloc(10 * 1024 * 1024 + 1))).status).toBe(400);
     expect(send).not.toHaveBeenCalled();
   });
   it("prevents replacement once a scan is queued or a file is clean", async () => {
@@ -118,5 +154,58 @@ describe("authenticated document content upload", () => {
     db.document.findFirst.mockResolvedValue({ ...row, status: "CLEAN" });
     expect((await upload()).status).toBe(409);
     expect(send).not.toHaveBeenCalled();
+  });
+  it("routes Drive uploads using the document's backend even when the default changes", async () => {
+    db.document.findFirst.mockResolvedValue({
+      ...row,
+      objectKey: "gdrive:reserved-id:WORK_ORDERS",
+    });
+    const driveUpload = vi
+      .spyOn(googleDrive, "upload")
+      .mockResolvedValue(undefined);
+    try {
+      expect((await upload()).status).toBe(201);
+      expect(driveUpload).toHaveBeenCalledWith(
+        "gdrive:reserved-id:WORK_ORDERS",
+        Buffer.from("%PDF"),
+        expect.objectContaining({
+          projectName: "Client site",
+          projectCode: "CLIENT",
+        }),
+      );
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      driveUpload.mockRestore();
+    }
+  });
+  it("returns verified Drive bytes only after project authorization", async () => {
+    db.document.findFirst.mockResolvedValue({
+      ...row,
+      status: "CLEAN",
+      objectKey: "gdrive:reserved-id:DOCUMENTS",
+      name: "order.pdf",
+    });
+    const read = vi
+      .spyOn(googleDrive, "read")
+      .mockResolvedValue(Buffer.from("%PDF"));
+    try {
+      const response = await request(app.getHttpServer()).get(
+        `/projects/${projectId}/documents/${documentId}/content`,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers["content-disposition"]).toContain("order.pdf");
+      expect(security.context).toHaveBeenCalledWith(
+        expect.anything(),
+        "project.view",
+        projectId,
+      );
+      expect(db.document.findFirst.mock.calls[0][0].where).toMatchObject({
+        orgId: "org",
+        projectId,
+        status: "CLEAN",
+      });
+    } finally {
+      read.mockRestore();
+    }
   });
 });

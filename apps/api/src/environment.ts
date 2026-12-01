@@ -1,5 +1,6 @@
 import { z } from "@pmt/shared";
 import ConnectionString from "mongodb-connection-string-url";
+import { driveConfiguration } from "./google-drive";
 
 export function validateEnvironment(env: NodeJS.ProcessEnv) {
   const port = z.coerce.number().int().min(1).max(65535);
@@ -21,6 +22,7 @@ export function validateEnvironment(env: NodeJS.ProcessEnv) {
     IDENTITY_MAIL_KEY: z.string().regex(/^[a-f0-9]{64}$/i),
     INVITATION_HOURS: z.coerce.number().int().min(1).max(168).default(48),
     SESSION_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    DOCUMENT_STORAGE_PROVIDER: z.enum(["s3", "google-drive"]).default("s3"),
   });
   const result = schema.safeParse(env);
   if (!result.success) {
@@ -37,5 +39,7 @@ export function validateEnvironment(env: NodeJS.ProcessEnv) {
     new URL(result.data.APP_ORIGIN).protocol !== "https:"
   )
     throw new Error("Production APP_ORIGIN must use HTTPS");
+  if (result.data.DOCUMENT_STORAGE_PROVIDER === "google-drive")
+    driveConfiguration(env);
   return result.data;
 }

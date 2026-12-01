@@ -204,7 +204,22 @@ async function main() {
       "NEEDS_SETUP",
       "Set SMTP_HOST, SMTP_PORT and SMTP_FROM",
     );
-  if (
+  if (env.DOCUMENT_STORAGE_PROVIDER === "google-drive") {
+    const configured =
+      env.GOOGLE_DRIVE_ROOT_FOLDER_ID &&
+      (env.GOOGLE_DRIVE_AUTH_MODE === "oauth"
+        ? env.GOOGLE_DRIVE_OAUTH_CLIENT_ID &&
+          env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET &&
+          env.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN
+        : env.GOOGLE_DRIVE_CLIENT_EMAIL && env.GOOGLE_DRIVE_PRIVATE_KEY);
+    record(
+      "Google Drive storage",
+      configured ? "UNVERIFIED" : "NEEDS_SETUP",
+      configured
+        ? "Credentials configured; run pnpm drive:check and test an upload. Old S3 files still require S3 configuration."
+        : "Set the Google Drive root folder and credentials for your auth mode; see docs/GOOGLE_DRIVE_SETUP.md",
+    );
+  } else if (
     env.S3_ENDPOINT &&
     env.S3_BUCKET &&
     env.S3_ACCESS_KEY &&

@@ -15,6 +15,7 @@ import {
   ServiceUnavailableException,
   UploadedFile,
   UseInterceptors,
+  StreamableFile,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiTags } from "@nestjs/swagger";
@@ -45,6 +46,13 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
+import {
+  driveCategories,
+  driveKey,
+  googleDrive,
+  isDriveKey,
+  useGoogleDrive,
+} from "./google-drive";
 
 const visibleDocument = {
   OR: [
@@ -353,6 +361,7 @@ export class CollaborationController {
             size: z.number().int().min(1),
             siteVisitId: uuid.optional(),
             punchPhoto: z.enum(["IN", "OUT"]).optional(),
+            category: z.enum(driveCategories).default("DOCUMENTS"),
           })
           .refine(
             ({ mimeType, size, siteVisitId, punchPhoto }) =>
@@ -378,17 +387,32 @@ export class CollaborationController {
     }
     if (input.siteVisitId)
       await requireOpenVisit(this.db, ctx, input.siteVisitId);
-    const objectKey = `${ctx.orgId}/${id}/${randomUUID()}`;
-    const signedUrl = await getSignedUrl(
-      storage(true),
-      new PutObjectCommand({
-        Bucket: process.env.S3_BUCKET,
-        Key: objectKey,
-        ContentType: input.mimeType,
-        ContentLength: input.size,
-      }),
-      { expiresIn: 300 },
-    );
+    const { category, ...documentInput } = input;
+    const folder = input.punchPhoto
+      ? "ATTENDANCE_PHOTOS"
+      : input.siteVisitId
+        ? "SITE_MEDIA"
+        : category;
+    let objectKey: string;
+    try {
+      objectKey = useGoogleDrive()
+        ? await googleDrive.allocate(folder)
+        : `${ctx.orgId}/${id}/${randomUUID()}`;
+    } catch (error) {
+      throw new ServiceUnavailableException((error as Error).message);
+    }
+    const signedUrl = useGoogleDrive()
+      ? undefined
+      : await getSignedUrl(
+          storage(true),
+          new PutObjectCommand({
+            Bucket: process.env.S3_BUCKET,
+            Key: objectKey,
+            ContentType: input.mimeType,
+            ContentLength: input.size,
+          }),
+          { expiresIn: 300 },
+        );
     const doc = await this.db.serial(async (tx) => {
       if (input.siteVisitId) await requireOpenVisit(tx, ctx, input.siteVisitId);
       if (input.punchPhoto === "OUT")
@@ -398,19 +422,24 @@ export class CollaborationController {
           orgId: ctx.orgId,
           projectId: id,
           objectKey,
-          ...input,
+          ...documentInput,
           createdBy: ctx.userId,
         },
       });
       await audit(tx, ctx, "document.upload.authorized", d.id);
       return d;
     });
-    return { id: doc.id, url: signedUrl, expiresIn: 300 };
+    return {
+      id: doc.id,
+      url: signedUrl,
+      expiresIn: 300,
+      contentPath: `projects/${id}/documents/${doc.id}/content`,
+    };
   }
   @Post("documents/:doc/content")
   @UseInterceptors(
     FileInterceptor("file", {
-      limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 },
+      limits: { fileSize: 50 * 1024 * 1024, files: 1, fields: 0 },
     }),
   )
   async uploadContent(
@@ -421,7 +450,6 @@ export class CollaborationController {
   ) {
     const ctx = await this.security.context(req, "document.manage");
     const projectId = parse(uuid, id);
-    await this.security.project(ctx, projectId);
     const row = await this.db.document.findFirst({
       where: {
         id: parse(uuid, doc),
@@ -431,10 +459,13 @@ export class CollaborationController {
       },
     });
     if (!row) throw new NotFoundException("Document not found");
+    if (row.punchPhoto === "OUT")
+      await requirePunchOutProject(this.db, ctx, projectId);
+    else await this.security.project(ctx, projectId);
+    if (row.punchPhoto) requireSiteEngineer(ctx);
+    if (row.siteVisitId) await requireOpenVisit(this.db, ctx, row.siteVisitId);
     if (
       row.status !== "QUARANTINED" ||
-      row.siteVisitId ||
-      row.punchPhoto ||
       (await this.db.outbox.findUnique({
         where: { dedupeKey: `scan:${row.id}` },
       }))
@@ -442,7 +473,14 @@ export class CollaborationController {
       throw new ConflictException("This document is no longer awaiting upload");
     if (
       !file ||
-      !documentTypes.some((type) => type === row.mimeType) ||
+      !(
+        row.punchPhoto
+          ? sitePhotoTypes
+          : row.siteVisitId
+            ? siteMediaTypes
+            : documentTypes
+      ).some((type) => type === row.mimeType) ||
+      file.size > attachmentSizeLimit(row.mimeType) ||
       file.size !== row.size ||
       file.buffer.length !== row.size ||
       file.mimetype !== row.mimeType
@@ -450,6 +488,22 @@ export class CollaborationController {
       throw new BadRequestException(
         "Uploaded file size or type does not match",
       );
+    if (isDriveKey(row.objectKey)) {
+      const project = await this.db.project.findFirstOrThrow({
+        where: { id: projectId, orgId: ctx.orgId },
+        select: { name: true, code: true },
+      });
+      try {
+        await googleDrive.upload(row.objectKey, file.buffer, {
+          ...row,
+          projectName: project.name,
+          projectCode: project.code,
+        });
+      } catch (error) {
+        throw new ServiceUnavailableException((error as Error).message);
+      }
+      return { id: row.id };
+    }
     const client = storage();
     try {
       await client.send(
@@ -490,12 +544,30 @@ export class CollaborationController {
     if (row.punchPhoto === "OUT")
       await requirePunchOutProject(this.db, ctx, projectId);
     if (row.siteVisitId) await requireOpenVisit(this.db, ctx, row.siteVisitId);
-    const head = await storage().send(
-      new HeadObjectCommand({
-        Bucket: process.env.S3_BUCKET,
-        Key: row.objectKey,
-      }),
-    );
+    let head: { ContentLength?: number; ContentType?: string };
+    const client = isDriveKey(row.objectKey) ? undefined : storage();
+    try {
+      if (client) {
+        head = await client.send(
+          new HeadObjectCommand({
+            Bucket: process.env.S3_BUCKET,
+            Key: row.objectKey,
+          }),
+        );
+      } else {
+        const file = await googleDrive.metadata(driveKey(row.objectKey).id);
+        head = {
+          ContentLength: Number(file.size),
+          ContentType: file.mimeType,
+        };
+      }
+    } catch {
+      throw new ServiceUnavailableException(
+        "Unable to verify the uploaded file. Retry confirmation; if the problem persists, check file storage.",
+      );
+    } finally {
+      client?.destroy();
+    }
     if (head.ContentLength !== row.size || head.ContentType !== row.mimeType)
       throw new ConflictException("Uploaded file size or type does not match");
     return this.db.serial(async (tx) => {
@@ -535,6 +607,11 @@ export class CollaborationController {
       throw new NotFoundException(
         "Document is unavailable or awaiting security verification",
       );
+    if (isDriveKey(row.objectKey))
+      return {
+        contentPath: `projects/${id}/documents/${doc}/content`,
+        name: row.name,
+      };
     return {
       url: await getSignedUrl(
         storage(true),
@@ -546,6 +623,28 @@ export class CollaborationController {
         { expiresIn: 60 },
       ),
     };
+  }
+  @Get("documents/:doc/content") async downloadContent(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("doc") doc: string,
+  ) {
+    const ctx = await this.security.context(req, "project.view", id);
+    const row = await this.db.document.findFirst({
+      where: {
+        id: parse(uuid, doc),
+        orgId: ctx.orgId,
+        projectId: parse(uuid, id),
+        status: "CLEAN",
+        ...visibleDocument,
+      },
+    });
+    if (!row || !isDriveKey(row.objectKey))
+      throw new NotFoundException("Verified Drive document not found");
+    return new StreamableFile(await googleDrive.read(row.objectKey, row.size), {
+      type: row.mimeType,
+      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+    });
   }
 }
 

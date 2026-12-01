@@ -38,6 +38,11 @@ export default function Portal() {
           ? { body: body instanceof FormData ? body : JSON.stringify(body) }
           : {}),
       });
+      if (
+        r.ok &&
+        r.headers.get("content-disposition")?.startsWith("attachment")
+      )
+        return r.blob();
       return readApiResponse(r);
     },
     [org, me],

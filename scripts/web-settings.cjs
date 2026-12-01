@@ -2,6 +2,12 @@ function resolveWebSettings(settings, inherited, mode) {
   const env = { ...inherited };
   delete env.SEED_EMAIL;
   delete env.SEED_PASSWORD;
+  delete env.GOOGLE_DRIVE_CLIENT_EMAIL;
+  delete env.GOOGLE_DRIVE_PRIVATE_KEY;
+  delete env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
+  delete env.GOOGLE_DRIVE_OAUTH_CLIENT_ID;
+  delete env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET;
+  delete env.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN;
   for (const key of [
     "APP_ORIGIN",
     "API_INTERNAL_URL",

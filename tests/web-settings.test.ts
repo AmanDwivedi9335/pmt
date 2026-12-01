@@ -41,4 +41,17 @@ describe("local portal startup", () => {
       ).port,
     ).toBe("3000");
   });
+  it("keeps Drive service account credentials out of the web environment", () => {
+    const secrets = {
+      GOOGLE_DRIVE_CLIENT_EMAIL: "service-account",
+      GOOGLE_DRIVE_PRIVATE_KEY: "private-key",
+      GOOGLE_DRIVE_ROOT_FOLDER_ID: "root",
+      GOOGLE_DRIVE_OAUTH_CLIENT_ID: "client",
+      GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: "secret",
+      GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN: "refresh",
+    };
+    const result = resolveWebSettings(secrets, secrets, "build");
+    for (const key of Object.keys(secrets))
+      expect(result.env[key]).toBeUndefined();
+  });
 });

@@ -10,5 +10,6 @@ const config: NextConfig = {
     ];
   },
   poweredByHeader: false,
+  experimental: { proxyClientMaxBodySize: "51mb" },
 };
 export default config;

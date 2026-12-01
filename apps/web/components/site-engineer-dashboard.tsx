@@ -268,12 +268,18 @@ export default function SiteEngineerDashboard({
       mimeType: file.type,
       ...purpose,
     });
-    const response = await fetch(authorization.url, {
-      method: "PUT",
-      headers: { "Content-Type": file.type },
-      body: file,
-    });
-    if (!response.ok) throw new Error("Upload to project storage failed");
+    if (authorization.contentPath) {
+      const content = new FormData();
+      content.append("file", file);
+      await api(authorization.contentPath, "POST", content);
+    } else {
+      const response = await fetch(authorization.url, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (!response.ok) throw new Error("Upload to project storage failed");
+    }
     await api(base + `${authorization.id}/complete`, "POST");
     return authorization.id;
   }

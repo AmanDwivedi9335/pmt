@@ -8,6 +8,7 @@ import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { Db } from "./db";
 import { openMailPayload } from "./mail-payload";
 import { storage } from "./collaboration";
+import { googleDrive, isDriveKey } from "./google-drive";
 import { randomUUID } from "node:crypto";
 import pino from "pino";
 config({ path: resolve(process.cwd(), "../../.env") });
@@ -78,18 +79,25 @@ export async function runJob(
           const document = await tx.document.findUniqueOrThrow({
             where: { id: payload.documentId },
           });
-          const object = await storage().send(
-            new GetObjectCommand({
-              Bucket: process.env.S3_BUCKET,
-              Key: document.objectKey,
-            }),
-          );
+          const drive = isDriveKey(document.objectKey);
+          const object = drive
+            ? null
+            : await storage().send(
+                new GetObjectCommand({
+                  Bucket: process.env.S3_BUCKET,
+                  Key: document.objectKey,
+                }),
+              );
           if (
-            object.ContentLength !== document.size ||
+            (!drive && object!.ContentLength !== document.size) ||
             document.size > attachmentSizeLimit(document.mimeType)
           )
             throw new Error("File size mismatch");
-          const bytes = Buffer.from(await object.Body!.transformToByteArray());
+          const bytes = drive
+            ? await googleDrive.read(document.objectKey, document.size)
+            : Buffer.from(await object!.Body!.transformToByteArray());
+          if (bytes.length !== document.size)
+            throw new Error("File size mismatch");
           if (!matchesAttachmentSignature(document.mimeType, bytes)) {
             await tx.document.update({
               where: { id: document.id },
@@ -112,15 +120,18 @@ export async function runJob(
             if (!result.ok) throw new Error("Scanner unavailable");
             const scanned = (await result.json()) as { clean: boolean };
             if (scanned.clean === true) {
-              const key = `${document.orgId}/${document.projectId}/clean/${randomUUID()}`;
-              await storage().send(
-                new PutObjectCommand({
-                  Bucket: process.env.S3_BUCKET,
-                  Key: key,
-                  Body: bytes,
-                  ContentType: document.mimeType,
-                }),
-              );
+              const key = drive
+                ? await googleDrive.promote(document.objectKey, bytes, document)
+                : `${document.orgId}/${document.projectId}/clean/${randomUUID()}`;
+              if (!drive)
+                await storage().send(
+                  new PutObjectCommand({
+                    Bucket: process.env.S3_BUCKET,
+                    Key: key,
+                    Body: bytes,
+                    ContentType: document.mimeType,
+                  }),
+                );
               await tx.document.update({
                 where: { id: document.id },
                 data: { status: "CLEAN", objectKey: key },

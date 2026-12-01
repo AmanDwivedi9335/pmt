@@ -61,6 +61,7 @@ import { Button, Modal } from "@pmt/ui";
 import SiteEngineerDashboard from "./site-engineer-dashboard";
 import AttendanceReport from "./attendance-report";
 import ProjectLocationPicker from "./project-location-picker";
+import { openDocument } from "../lib/document-download";
 import {
   documentTypes,
   attachmentSizeLimit,
@@ -3182,6 +3183,7 @@ function OperationForm({
         if (pendingUpload.current?.file !== workOrder) {
           const auth = await api(`${base}/upload`, "POST", {
             name: `Client work order - ${workOrder.name}`,
+            category: "WORK_ORDERS",
             mimeType: workOrder.type,
             size: workOrder.size,
           });
@@ -3759,6 +3761,7 @@ function Documents({
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [category, setCategory] = useState("DOCUMENTS");
   return (
     <>
       <Section
@@ -3782,6 +3785,7 @@ function Documents({
                       name: file.name,
                       size: file.size,
                       mimeType: file.type,
+                      category,
                     });
                     const content = new FormData();
                     content.append("file", file);
@@ -3803,6 +3807,19 @@ function Documents({
           ) : undefined
         }
       />
+      {canUpload && (
+        <label>
+          Upload folder
+          <select
+            value={category}
+            onChange={(event) => setCategory(event.target.value)}
+            disabled={busy}
+          >
+            <option value="DOCUMENTS">Documents</option>
+            <option value="WORK_ORDERS">Work Orders</option>
+          </select>
+        </label>
+      )}
       {error && (
         <div className="notice" role="alert">
           {error}
@@ -3823,10 +3840,10 @@ function Documents({
                   variant="outline"
                   onClick={async () => {
                     try {
-                      const result = await api(
+                      await openDocument(
+                        api,
                         base + `documents/${row.original.id}/download`,
                       );
-                      window.open(result.url, "_blank", "noopener,noreferrer");
                     } catch (e) {
                       setError((e as Error).message);
                     }

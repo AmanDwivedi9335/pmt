@@ -1,5 +1,20 @@
 # Executed verification - 28 October 2026
 
+## Work order upload investigation - 1 December 2026
+
+The public portal at `https://web-sepia-nine.vercel.app` still serves a project form that uploads directly to the signed storage URL. The reported URL targets `localhost:9000`, so the browser attempts to contact storage on the user's computer. The remote `main` branch is at `018325f`; the existing local API-upload fix, `5e3717e`, has not been pushed. The current working tree also contains Google Drive integration changes that require deployment with the web/API/worker and matching server-side configuration.
+
+The local form sends multipart bytes through the authenticated API and retains its project/document authorization when retrying. Upload confirmation now returns a recoverable HTTP 503 for unavailable S3 or Drive metadata, releases the S3 client, and does not queue a scan after failed verification. Size/type mismatches still return HTTP 409.
+
+Verified against the current working tree:
+
+- 30 focused upload, Google Drive, environment/domain and web-settings tests passed; changed API/test files passed ESLint and Prettier checks.
+- API and web TypeScript checks, compiled API build and optimized Next.js production build passed.
+- The project creation browser test passed against the compiled local application, a dedicated test database and temporary S3-compatible test storage. Simulated transfer and confirmation failures were retried successfully, leaving exactly one project and one document.
+- The configured Google Drive account authenticated and confirmed writable access to the PMT Assets My Drive folder. This was a read-only metadata check, not a real Drive upload or scanning test.
+
+The live site has not been redeployed by this investigation. Production upload verification remains pending deployment. `MALWARE_SCAN_URL` is absent from the local environment; stored uploads must remain quarantined until a configured scanner and worker verify them.
+
 ## Local-login configuration follow-up
 
 A later local check found that the API was stopped and pgAdmin occupied port 3000. The running web development server had selected port 3001 while APP_ORIGIN still specified 3000. Root `.env` was aligned to APP_ORIGIN=http://localhost:3001 and WEB_PORT=3001, preserving pgAdmin. Web startup now reads the selected root settings and binds the port explicitly.

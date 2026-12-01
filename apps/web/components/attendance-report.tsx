@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@pmt/ui";
+import { openDocument } from "../lib/document-download";
 import { attendanceTimeZone } from "@pmt/shared";
 import SiteVerification, { type AttendancePoint } from "./site-verification";
 
@@ -122,10 +123,10 @@ function VisitDetails({
         onClick={async () => {
           setPhotoError("");
           try {
-            const { url } = await api(
+            await openDocument(
+              api,
               `projects/${project.id}/documents/${file.id}/download`,
             );
-            window.location.assign(url);
           } catch (err) {
             setPhotoError((err as Error).message);
           }
@@ -187,6 +188,7 @@ function VisitDetails({
 }
 
 type Api = {
+  (path: string): Promise<any>;
   (path: `organizations/attendance-report?${string}`): Promise<Report>;
   (
     path: `projects/${string}/documents/${string}/download`,
