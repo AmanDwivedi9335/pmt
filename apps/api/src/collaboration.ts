@@ -11,7 +11,12 @@ import {
   Inject,
   ConflictException,
   NotFoundException,
+  BadRequestException,
+  ServiceUnavailableException,
+  UploadedFile,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiTags } from "@nestjs/swagger";
 import { Request } from "express";
 import { Db } from "./db";
@@ -401,6 +406,69 @@ export class CollaborationController {
       return d;
     });
     return { id: doc.id, url: signedUrl, expiresIn: 300 };
+  }
+  @Post("documents/:doc/content")
+  @UseInterceptors(
+    FileInterceptor("file", {
+      limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 },
+    }),
+  )
+  async uploadContent(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("doc") doc: string,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; size: number },
+  ) {
+    const ctx = await this.security.context(req, "document.manage");
+    const projectId = parse(uuid, id);
+    await this.security.project(ctx, projectId);
+    const row = await this.db.document.findFirst({
+      where: {
+        id: parse(uuid, doc),
+        orgId: ctx.orgId,
+        projectId,
+        createdBy: ctx.userId,
+      },
+    });
+    if (!row) throw new NotFoundException("Document not found");
+    if (
+      row.status !== "QUARANTINED" ||
+      row.siteVisitId ||
+      row.punchPhoto ||
+      (await this.db.outbox.findUnique({
+        where: { dedupeKey: `scan:${row.id}` },
+      }))
+    )
+      throw new ConflictException("This document is no longer awaiting upload");
+    if (
+      !file ||
+      !documentTypes.some((type) => type === row.mimeType) ||
+      file.size !== row.size ||
+      file.buffer.length !== row.size ||
+      file.mimetype !== row.mimeType
+    )
+      throw new BadRequestException(
+        "Uploaded file size or type does not match",
+      );
+    const client = storage();
+    try {
+      await client.send(
+        new PutObjectCommand({
+          Bucket: process.env.S3_BUCKET,
+          Key: row.objectKey,
+          ContentType: row.mimeType,
+          ContentLength: row.size,
+          Body: file.buffer,
+        }),
+      );
+    } catch {
+      throw new ServiceUnavailableException(
+        "File storage is unavailable. Retry the upload, or finish without the work order and attach it later from Documents.",
+      );
+    } finally {
+      client.destroy();
+    }
+    return { id: row.id };
   }
   @Post("documents/:doc/complete") async complete(
     @Req() req: Request,

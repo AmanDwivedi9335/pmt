@@ -3140,7 +3140,11 @@ function OperationForm({
   const [site, setSite] = useState<SiteLocation | null>(null);
   const [workOrder, setWorkOrder] = useState<File | null>(null);
   const [createdProject, setCreatedProject] = useState<string | null>(null);
-  const pendingUpload = useRef<{ file: File; id: string } | null>(null);
+  const pendingUpload = useRef<{
+    file: File;
+    id: string;
+    uploaded: boolean;
+  } | null>(null);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -3181,13 +3185,21 @@ function OperationForm({
             mimeType: workOrder.type,
             size: workOrder.size,
           });
-          const upload = await fetch(auth.url, {
-            method: "PUT",
-            headers: { "Content-Type": workOrder.type },
-            body: workOrder,
-          });
-          if (!upload.ok) throw new Error("Work order upload failed");
-          pendingUpload.current = { file: workOrder, id: auth.id };
+          pendingUpload.current = {
+            file: workOrder,
+            id: auth.id,
+            uploaded: false,
+          };
+        }
+        if (!pendingUpload.current!.uploaded) {
+          const content = new FormData();
+          content.append("file", workOrder);
+          await api(
+            `${base}/${pendingUpload.current!.id}/content`,
+            "POST",
+            content,
+          );
+          pendingUpload.current!.uploaded = true;
         }
         await api(`${base}/${pendingUpload.current!.id}/complete`, "POST");
       }
@@ -3295,10 +3307,10 @@ function OperationForm({
         <Button
           type="button"
           variant="outline"
-          onClick={onCancel}
+          onClick={createdProject ? onDone : onCancel}
           disabled={busy}
         >
-          Cancel
+          {createdProject ? "Finish without work order" : "Cancel"}
         </Button>
         <Button type="submit" disabled={busy}>
           {busy ? <Loader2 size={15} className="spin" /> : null}
@@ -3771,13 +3783,13 @@ function Documents({
                       size: file.size,
                       mimeType: file.type,
                     });
-                    const upload = await fetch(auth.url, {
-                      method: "PUT",
-                      headers: { "Content-Type": file.type },
-                      body: file,
-                    });
-                    if (!upload.ok)
-                      throw new Error("Object storage upload failed");
+                    const content = new FormData();
+                    content.append("file", file);
+                    await api(
+                      base + `documents/${auth.id}/content`,
+                      "POST",
+                      content,
+                    );
                     await api(base + `documents/${auth.id}/complete`, "POST");
                     await reload();
                   } catch (e) {

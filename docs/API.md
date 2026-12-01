@@ -76,6 +76,7 @@ GET/POST `/projects/:id/installations`: boqItemId,quantity,area,reportDate,notes
 - GET/POST `/projects/:id/tasks`; PATCH `/tasks/:task` with version and updated fields.
 - GET `/projects/:id/activity`, `/notifications`, `/documents`.
 - POST `/projects/:id/documents/upload`: name, mimeType, size, optional siteVisitId. Returns a five-minute private upload URL. General documents accept PDF, JPEG, and PNG up to 10 MiB. Site media accepts JPEG, PNG, and WebP up to 10 MiB and MP4, MOV, and WebM up to 50 MiB. A site media upload must be authorized and completed by the owner of the open visit on an assigned project.
+- POST `/projects/:id/documents/:doc/content`: authenticated multipart upload (`file`) for general project documents up to 10 MiB. Uses the API's storage connection so browser storage CORS is not required. Only the upload creator can send bytes, before scan submission. Project creation uses this endpoint and reuses the authorization when retrying a failed transfer.
 - POST `/projects/:id/documents/:doc/complete`: validates stored metadata and queues scan.
 - GET `/projects/:id/documents/:doc/download`: returns a one-minute private signed URL only for CLEAN files. Scanner verifies magic bytes and moves verified bytes to a different immutable object key.
 - GET `/dashboard`: filters projectId,clientId,city,manager,status. Totals and value-weighted progress use authorized records.

@@ -27,12 +27,16 @@ export default function Portal() {
       const r = await fetch(`/api/v1/${path}`, {
         method,
         headers: {
-          "Content-Type": "application/json",
+          ...(body instanceof FormData
+            ? {}
+            : { "Content-Type": "application/json" }),
           ...(key ? { "idempotency-key": key } : {}),
           ...(org ? { "x-organization-id": org } : {}),
           ...(me ? { "x-csrf-token": me.csrf } : {}),
         },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        ...(body
+          ? { body: body instanceof FormData ? body : JSON.stringify(body) }
+          : {}),
       });
       return readApiResponse(r);
     },

@@ -74,6 +74,7 @@ test("creates a project with optional budget, exact site coordinates and a retry
   await page.setViewportSize({ width: 1280, height: 900 });
 
   let completions = 0;
+  let transfers = 0;
   let authorizations = 0;
   page.on("request", (request) => {
     if (
@@ -82,6 +83,21 @@ test("creates a project with optional budget, exact site coordinates and a retry
     )
       authorizations++;
   });
+  await page.route(
+    "**/api/v1/projects/*/documents/*/content",
+    async (route) => {
+      transfers++;
+      if (transfers === 1)
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { message: "File storage is unavailable" },
+          }),
+        });
+      else await route.continue();
+    },
+  );
   await page.route(
     "**/api/v1/projects/*/documents/*/complete",
     async (route) => {
@@ -97,6 +113,13 @@ test("creates a project with optional budget, exact site coordinates and a retry
       else await route.continue();
     },
   );
+  await modal.getByRole("button", { name: "Confirm & save" }).click();
+  await expect(modal.getByRole("alert")).toContainText(
+    "File storage is unavailable",
+  );
+  await expect(
+    modal.getByRole("button", { name: "Finish without work order" }),
+  ).toBeVisible();
   await modal.getByRole("button", { name: "Confirm & save" }).click();
   await expect(
     modal.getByText(
@@ -116,6 +139,7 @@ test("creates a project with optional budget, exact site coordinates and a retry
     longitude: 77.5945627,
   });
   expect(authorizations).toBe(1);
+  expect(transfers).toBe(2);
   expect(completions).toBe(2);
   const documents = await (
     await page.request.get(`/api/v1/projects/${project.id}/documents`, {
