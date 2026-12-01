@@ -46,6 +46,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
+import { matchesAttachmentSignature } from "./attachment-signatures";
 import {
   driveCategories,
   driveKey,
@@ -544,6 +545,9 @@ export class CollaborationController {
     if (row.punchPhoto === "OUT")
       await requirePunchOutProject(this.db, ctx, projectId);
     if (row.siteVisitId) await requireOpenVisit(this.db, ctx, row.siteVisitId);
+    if (row.status === "CLEAN") return { status: "CLEAN" };
+    if (row.status !== "QUARANTINED")
+      throw new ConflictException("This document was rejected");
     let head: { ContentLength?: number; ContentType?: string };
     const client = isDriveKey(row.objectKey) ? undefined : storage();
     try {
@@ -570,6 +574,75 @@ export class CollaborationController {
     }
     if (head.ContentLength !== row.size || head.ContentType !== row.mimeType)
       throw new ConflictException("Uploaded file size or type does not match");
+    if (!process.env.MALWARE_SCAN_URL) {
+      if (row.size > attachmentSizeLimit(row.mimeType))
+        throw new BadRequestException("File size exceeds the limit");
+      const source = isDriveKey(row.objectKey) ? undefined : storage();
+      let key: string;
+      try {
+        const bytes = source
+          ? Buffer.from(
+              await (
+                await source.send(
+                  new GetObjectCommand({
+                    Bucket: process.env.S3_BUCKET,
+                    Key: row.objectKey,
+                  }),
+                )
+              ).Body!.transformToByteArray(),
+            )
+          : await googleDrive.read(row.objectKey, row.size);
+        if (
+          bytes.length !== row.size ||
+          !matchesAttachmentSignature(row.mimeType, bytes)
+        )
+          throw new BadRequestException(
+            "Uploaded file content does not match its type or size",
+          );
+        key = source
+          ? `${row.orgId}/${row.projectId}/clean/${randomUUID()}`
+          : await googleDrive.promote(row.objectKey, bytes, row);
+        if (source)
+          await source.send(
+            new PutObjectCommand({
+              Bucket: process.env.S3_BUCKET,
+              Key: key,
+              Body: bytes,
+              ContentType: row.mimeType,
+            }),
+          );
+      } catch (error) {
+        if (error instanceof BadRequestException) throw error;
+        throw new ServiceUnavailableException(
+          "Unable to verify the uploaded file. Retry confirmation.",
+        );
+      } finally {
+        source?.destroy();
+      }
+      return this.db.serial(async (tx) => {
+        if (row.siteVisitId) await requireOpenVisit(tx, ctx, row.siteVisitId);
+        if (row.punchPhoto === "OUT")
+          await requirePunchOutProject(tx, ctx, projectId);
+        const updated = await tx.document.updateMany({
+          where: {
+            id: row.id,
+            status: "QUARANTINED",
+            objectKey: row.objectKey,
+          },
+          data: { status: "CLEAN", objectKey: key },
+        });
+        if (!updated.count)
+          throw new ConflictException("Document changed; refresh and retry");
+        await tx.outbox.updateMany({
+          where: { dedupeKey: `scan:${row.id}`, processedAt: null },
+          data: { processedAt: new Date(), lastError: null },
+        });
+        await audit(tx, ctx, "document.file.verified", row.id, {
+          malwareScanned: false,
+        });
+        return { status: "CLEAN" };
+      });
+    }
     return this.db.serial(async (tx) => {
       if (row.siteVisitId) await requireOpenVisit(tx, ctx, row.siteVisitId);
       if (row.punchPhoto === "OUT")

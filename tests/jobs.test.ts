@@ -64,7 +64,7 @@ it("records failed delivery, backs off, retries, and retains deduplication ident
   expect(stored.processedAt).not.toBeNull();
   expect(stored.dedupeKey).toBe(key);
 });
-it("fails closed when document scanning is not configured", async () => {
+it("retries verification when the referenced document is missing", async () => {
   const previous = process.env.MALWARE_SCAN_URL;
   delete process.env.MALWARE_SCAN_URL;
   try {

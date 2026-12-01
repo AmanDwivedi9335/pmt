@@ -3851,6 +3851,28 @@ function Documents({
                 >
                   Download
                 </Button>
+              ) : row.original.status === "QUARANTINED" && canUpload ? (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      await api(
+                        base + `documents/${row.original.id}/complete`,
+                        "POST",
+                      );
+                      await reload();
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Retry verification
+                </Button>
               ) : (
                 <span className="muted">Awaiting verification</span>
               ),
@@ -3858,8 +3880,8 @@ function Documents({
         ]}
       />
       <p className="table-note">
-        Files remain quarantined until file verification and the configured
-        malware scanner succeed.
+        Files are available after file type and size checks. Malware scanning is
+        optional and runs when configured.
       </p>
     </>
   );

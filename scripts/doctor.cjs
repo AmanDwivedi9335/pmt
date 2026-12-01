@@ -262,10 +262,10 @@ async function main() {
     );
   record(
     "Document malware scanning",
-    env.MALWARE_SCAN_URL ? "UNVERIFIED" : "NEEDS_SETUP",
+    env.MALWARE_SCAN_URL ? "UNVERIFIED" : "OPTIONAL",
     env.MALWARE_SCAN_URL
       ? "Scanner URL configured; a real scan/upload test is still required"
-      : "MALWARE_SCAN_URL absent; uploads must remain quarantined",
+      : "External scanning disabled; upload completion checks file type and size before making files available",
   );
   record(
     "Telemetry",

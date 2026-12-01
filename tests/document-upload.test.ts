@@ -1,5 +1,6 @@
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -43,6 +44,11 @@ const db = {
   serial: vi.fn(),
 };
 const security = { context: vi.fn(), project: vi.fn() };
+const tx = {
+  document: { updateMany: vi.fn() },
+  outbox: { updateMany: vi.fn(), upsert: vi.fn() },
+  audit: { create: vi.fn() },
+};
 @Module({
   controllers: [CollaborationController],
   providers: [
@@ -66,6 +72,7 @@ describe("authenticated document content upload", () => {
     client.destroy();
   });
   beforeEach(() => {
+    vi.stubEnv("MALWARE_SCAN_URL", "");
     vi.clearAllMocks();
     send.mockReset();
     security.context.mockResolvedValue({ orgId: "org", userId: "user" });
@@ -73,10 +80,91 @@ describe("authenticated document content upload", () => {
     db.document.findFirst.mockResolvedValue({ ...row });
     db.outbox.findUnique.mockResolvedValue(null);
     send.mockResolvedValue({});
+    db.serial.mockImplementation((fn) => fn(tx));
+    tx.document.updateMany.mockResolvedValue({ count: 1 });
     db.project.findFirstOrThrow.mockResolvedValue({
       name: "Client site",
       code: "CLIENT",
     });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const complete = () =>
+    request(app.getHttpServer()).post(
+      `/projects/${projectId}/documents/${documentId}/complete`,
+    );
+  it("makes valid S3 uploads available without a scanner or queued job", async () => {
+    db.document.findFirst.mockResolvedValue({ ...row, size: 5 });
+    send.mockResolvedValueOnce({ ContentLength: 5, ContentType: row.mimeType });
+    send.mockResolvedValueOnce({
+      Body: { transformToByteArray: async () => Buffer.from("%PDF-") },
+    });
+    const response = await complete();
+    expect(response.status).toBe(201);
+    expect(response.body).toEqual({ status: "CLEAN" });
+    expect(tx.document.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          status: "CLEAN",
+          objectKey: expect.stringContaining("/clean/"),
+        },
+      }),
+    );
+    expect(send.mock.calls[2][0].input.Body).toEqual(Buffer.from("%PDF-"));
+    expect(tx.outbox.upsert).not.toHaveBeenCalled();
+  });
+  it("rejects disguised file content without marking it available", async () => {
+    send.mockResolvedValueOnce({ ContentLength: 4, ContentType: row.mimeType });
+    send.mockResolvedValueOnce({
+      Body: { transformToByteArray: async () => Buffer.from("fake") },
+    });
+    expect((await complete()).status).toBe(400);
+    expect(tx.document.updateMany).not.toHaveBeenCalled();
+  });
+  it("keeps scanner verification queued when a scanner is configured", async () => {
+    vi.stubEnv("MALWARE_SCAN_URL", "https://scanner.example/scan");
+    send.mockResolvedValueOnce({ ContentLength: 4, ContentType: row.mimeType });
+    expect((await complete()).body.status).toBe("QUARANTINED");
+    expect(tx.outbox.upsert).toHaveBeenCalled();
+    expect(tx.document.updateMany).not.toHaveBeenCalled();
+  });
+  it("promotes existing pending Drive uploads without a scanner", async () => {
+    db.document.findFirst.mockResolvedValue({
+      ...row,
+      size: 5,
+      objectKey: "gdrive:pending:WORK_ORDERS",
+    });
+    const metadata = vi
+      .spyOn(googleDrive, "metadata")
+      .mockResolvedValue({
+        id: "pending",
+        name: "order.pdf",
+        mimeType: row.mimeType,
+        size: "5",
+      });
+    const read = vi
+      .spyOn(googleDrive, "read")
+      .mockResolvedValue(Buffer.from("%PDF-"));
+    const promote = vi
+      .spyOn(googleDrive, "promote")
+      .mockResolvedValue("gdrive:ready:WORK_ORDERS");
+    try {
+      expect((await complete()).body.status).toBe("CLEAN");
+      expect(promote).toHaveBeenCalled();
+      expect(tx.document.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { status: "CLEAN", objectKey: "gdrive:ready:WORK_ORDERS" },
+        }),
+      );
+    } finally {
+      metadata.mockRestore();
+      read.mockRestore();
+      promote.mockRestore();
+    }
+  });
+  it("does not approve previously rejected files", async () => {
+    db.document.findFirst.mockResolvedValue({ ...row, status: "REJECTED" });
+    expect((await complete()).status).toBe(409);
+    expect(send).not.toHaveBeenCalled();
   });
   const upload = (
     bytes = Buffer.from("%PDF"),

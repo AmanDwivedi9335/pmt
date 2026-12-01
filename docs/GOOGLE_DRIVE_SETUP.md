@@ -95,7 +95,7 @@ PMT Assets/
 
 The project creation upload automatically goes into **Work Orders**. In a project's **Documents** section, select **Upload folder → Documents / Work Orders** before uploading. Site media and attendance photos are categorized automatically. Each category has an `_Quarantine` subfolder for original uploads; verified copies appear directly inside the category folder.
 
-Continue to configure `MALWARE_SCAN_URL` and optionally `MALWARE_SCAN_TOKEN` on the worker as described in [Operations](OPERATIONS.md). Without a running worker and configured scanner, uploads remain quarantined and cannot be downloaded from the portal. The integration retains original quarantine files, as the existing S3 flow does; manage retention separately. Portal downloads check the user's session, organization and project access and fetch bytes through the API. No public Drive permissions are created.
+External malware scanning is optional. Without `MALWARE_SCAN_URL`, the API checks file size and signature and makes validated uploads available immediately, without a worker. With a scanner configured on the API and worker, files remain quarantined until the worker scans them successfully; see [Operations](OPERATIONS.md). Use **Retry verification** in Documents for existing pending files. The integration retains original quarantine files, as the existing S3 flow does; manage retention separately. Portal downloads check the user's session, organization and project access and fetch bytes through the API. No public Drive permissions are created.
 
 ## 5. Verify and troubleshoot
 

@@ -74,73 +74,81 @@ export async function runJob(
             messageId: `<${job.id}@project-operations.local>`,
           });
         else if (job.kind === "SCAN") {
-          if (!process.env.MALWARE_SCAN_URL)
-            throw new Error("Malware scanning service is not configured");
           const document = await tx.document.findUniqueOrThrow({
             where: { id: payload.documentId },
           });
-          const drive = isDriveKey(document.objectKey);
-          const object = drive
-            ? null
-            : await storage().send(
-                new GetObjectCommand({
-                  Bucket: process.env.S3_BUCKET,
-                  Key: document.objectKey,
-                }),
-              );
-          if (
-            (!drive && object!.ContentLength !== document.size) ||
-            document.size > attachmentSizeLimit(document.mimeType)
-          )
-            throw new Error("File size mismatch");
-          const bytes = drive
-            ? await googleDrive.read(document.objectKey, document.size)
-            : Buffer.from(await object!.Body!.transformToByteArray());
-          if (bytes.length !== document.size)
-            throw new Error("File size mismatch");
-          if (!matchesAttachmentSignature(document.mimeType, bytes)) {
-            await tx.document.update({
-              where: { id: document.id },
-              data: { status: "REJECTED" },
-            });
-          } else {
-            const result = await fetch(process.env.MALWARE_SCAN_URL, {
-              method: "POST",
-              body: bytes,
-              headers: {
-                "Content-Type": "application/octet-stream",
-                ...(process.env.MALWARE_SCAN_TOKEN
-                  ? {
-                      Authorization: `Bearer ${process.env.MALWARE_SCAN_TOKEN}`,
-                    }
-                  : {}),
-              },
-              signal: AbortSignal.timeout(15000),
-            });
-            if (!result.ok) throw new Error("Scanner unavailable");
-            const scanned = (await result.json()) as { clean: boolean };
-            if (scanned.clean === true) {
-              const key = drive
-                ? await googleDrive.promote(document.objectKey, bytes, document)
-                : `${document.orgId}/${document.projectId}/clean/${randomUUID()}`;
-              if (!drive)
-                await storage().send(
-                  new PutObjectCommand({
+          if (document.status === "QUARANTINED") {
+            const drive = isDriveKey(document.objectKey);
+            const object = drive
+              ? null
+              : await storage().send(
+                  new GetObjectCommand({
                     Bucket: process.env.S3_BUCKET,
-                    Key: key,
-                    Body: bytes,
-                    ContentType: document.mimeType,
+                    Key: document.objectKey,
                   }),
                 );
-              await tx.document.update({
-                where: { id: document.id },
-                data: { status: "CLEAN", objectKey: key },
-              });
-            } else
+            if (
+              (!drive && object!.ContentLength !== document.size) ||
+              document.size > attachmentSizeLimit(document.mimeType)
+            )
+              throw new Error("File size mismatch");
+            const bytes = drive
+              ? await googleDrive.read(document.objectKey, document.size)
+              : Buffer.from(await object!.Body!.transformToByteArray());
+            if (bytes.length !== document.size)
+              throw new Error("File size mismatch");
+            if (!matchesAttachmentSignature(document.mimeType, bytes)) {
               await tx.document.update({
                 where: { id: document.id },
                 data: { status: "REJECTED" },
               });
+            } else {
+              const result = process.env.MALWARE_SCAN_URL
+                ? await fetch(process.env.MALWARE_SCAN_URL, {
+                    method: "POST",
+                    body: bytes,
+                    headers: {
+                      "Content-Type": "application/octet-stream",
+                      ...(process.env.MALWARE_SCAN_TOKEN
+                        ? {
+                            Authorization: `Bearer ${process.env.MALWARE_SCAN_TOKEN}`,
+                          }
+                        : {}),
+                    },
+                    signal: AbortSignal.timeout(15000),
+                  })
+                : null;
+              if (result && !result.ok) throw new Error("Scanner unavailable");
+              const scanned = result
+                ? ((await result.json()) as { clean: boolean })
+                : { clean: true };
+              if (scanned.clean === true) {
+                const key = drive
+                  ? await googleDrive.promote(
+                      document.objectKey,
+                      bytes,
+                      document,
+                    )
+                  : `${document.orgId}/${document.projectId}/clean/${randomUUID()}`;
+                if (!drive)
+                  await storage().send(
+                    new PutObjectCommand({
+                      Bucket: process.env.S3_BUCKET,
+                      Key: key,
+                      Body: bytes,
+                      ContentType: document.mimeType,
+                    }),
+                  );
+                await tx.document.update({
+                  where: { id: document.id },
+                  data: { status: "CLEAN", objectKey: key },
+                });
+              } else
+                await tx.document.update({
+                  where: { id: document.id },
+                  data: { status: "REJECTED" },
+                });
+            }
           }
         } else if (job.kind !== "NOTIFICATION")
           throw new Error("Unknown job kind");

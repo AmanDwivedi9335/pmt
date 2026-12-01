@@ -48,7 +48,7 @@ The test suite covers the twelve minimum business concerns at the available aggr
 - Import checks limits on compressed file size, archive entry sizes, row/column counts and source totals. Parsing still occurs in the API process; move large/untrusted ingestion to a bounded worker before broad public exposure.
 - Historical opening balances use explicitly confirmed effective dates. New stock, approval and invoice allocations use posting timestamps. Backdated operational event attribution and prior contract/status snapshots are not reconstructed. Invoice reports distinguish paid allocations from backdated payment receipt labels.
 - Invoice line quantities are allocated against the BOQ's aggregate eligibility pool. They do not yet identify specific installation records, receipt lots or independent certification records.
-- SMTP delivery is at-least-once. Signed upload metadata alone does not approve a document; scanning is required. File listing is implemented, but no scanner/storage integration has been verified in this workspace.
+- SMTP delivery is at-least-once. Signed upload metadata alone does not approve a document; file bytes must pass size and signature checks. External malware scanning is optional and required only when MALWARE_SCAN_URL is configured. No live scanner integration has been verified in this workspace.
 - Production deployment, successful external email delivery, S3 scanning lifecycle, production backup restoration, monitoring delivery and business UAT have not been performed. A local isolated test-data restore was rehearsed. No live operational data was migrated.
 
 Nothing in this document waives a master requirement. The table is the explicit continuation backlog and the release checklist remains blocking for real production use.
