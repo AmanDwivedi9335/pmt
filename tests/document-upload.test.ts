@@ -39,13 +39,13 @@ const row = {
 };
 const db = {
   project: { findFirstOrThrow: vi.fn() },
-  document: { findFirst: vi.fn() },
+  document: { findFirst: vi.fn(), findMany: vi.fn() },
   outbox: { findUnique: vi.fn() },
   serial: vi.fn(),
 };
 const security = { context: vi.fn(), project: vi.fn() };
 const tx = {
-  document: { updateMany: vi.fn() },
+  document: { updateMany: vi.fn(), create: vi.fn() },
   outbox: { updateMany: vi.fn(), upsert: vi.fn() },
   audit: { create: vi.fn() },
 };
@@ -88,6 +88,55 @@ describe("authenticated document content upload", () => {
     });
   });
   afterEach(() => vi.unstubAllEnvs());
+  it("lists new and legacy work order categories without exposing storage keys", async () => {
+    db.document.findMany.mockResolvedValue([
+      { ...row, name: "Additional order.pdf", category: "WORK_ORDERS" },
+      {
+        ...row,
+        name: "Drive order.pdf",
+        category: null,
+        objectKey: "gdrive:legacy:WORK_ORDERS",
+      },
+      { ...row, name: "Client work order - legacy.pdf", category: null },
+      { ...row, name: "Other document.pdf", category: null },
+    ]);
+    const response = await request(app.getHttpServer()).get(
+      `/projects/${projectId}/documents`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.map((doc: any) => doc.category)).toEqual([
+      "WORK_ORDERS",
+      "WORK_ORDERS",
+      "WORK_ORDERS",
+      "DOCUMENTS",
+    ]);
+    expect(response.body.every((doc: any) => !("objectKey" in doc))).toBe(true);
+  });
+  it("persists work order category independently of its storage key", async () => {
+    vi.stubEnv("DOCUMENT_STORAGE_PROVIDER", "google-drive");
+    tx.document.create.mockResolvedValue({ id: documentId });
+    const allocate = vi
+      .spyOn(googleDrive, "allocate")
+      .mockResolvedValue("gdrive:new:WORK_ORDERS");
+    try {
+      const response = await request(app.getHttpServer())
+        .post(`/projects/${projectId}/documents/upload`)
+        .send({
+          name: "Additional order.pdf",
+          category: "WORK_ORDERS",
+          mimeType: "application/pdf",
+          size: 5,
+        });
+      expect(response.status).toBe(201);
+      expect(tx.document.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ category: "WORK_ORDERS" }),
+        }),
+      );
+    } finally {
+      allocate.mockRestore();
+    }
+  });
   const complete = () =>
     request(app.getHttpServer()).post(
       `/projects/${projectId}/documents/${documentId}/complete`,
@@ -133,14 +182,12 @@ describe("authenticated document content upload", () => {
       size: 5,
       objectKey: "gdrive:pending:WORK_ORDERS",
     });
-    const metadata = vi
-      .spyOn(googleDrive, "metadata")
-      .mockResolvedValue({
-        id: "pending",
-        name: "order.pdf",
-        mimeType: row.mimeType,
-        size: "5",
-      });
+    const metadata = vi.spyOn(googleDrive, "metadata").mockResolvedValue({
+      id: "pending",
+      name: "order.pdf",
+      mimeType: row.mimeType,
+      size: "5",
+    });
     const read = vi
       .spyOn(googleDrive, "read")
       .mockResolvedValue(Buffer.from("%PDF-"));

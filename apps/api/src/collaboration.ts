@@ -330,12 +330,14 @@ export class CollaborationController {
     @Param("id") id: string,
   ) {
     const ctx = await this.security.context(req, "project.view", id);
-    return this.db.document.findMany({
+    const documents = await this.db.document.findMany({
       where: { orgId: ctx.orgId, projectId: id, ...visibleDocument },
       select: {
         id: true,
         name: true,
         mimeType: true,
+        category: true,
+        objectKey: true,
         size: true,
         status: true,
         createdAt: true,
@@ -343,6 +345,16 @@ export class CollaborationController {
       orderBy: { createdAt: "desc" },
       take: 100,
     });
+    return documents.map(({ objectKey, ...document }) => ({
+      ...document,
+      category:
+        document.category ||
+        (isDriveKey(objectKey)
+          ? driveKey(objectKey).category
+          : document.name.startsWith("Client work order - ")
+            ? "WORK_ORDERS"
+            : "DOCUMENTS"),
+    }));
   }
   @Post("documents/upload") async upload(
     @Req() req: Request,
@@ -423,6 +435,7 @@ export class CollaborationController {
           orgId: ctx.orgId,
           projectId: id,
           objectKey,
+          category: folder,
           ...documentInput,
           createdBy: ctx.userId,
         },

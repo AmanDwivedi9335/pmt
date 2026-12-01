@@ -144,7 +144,6 @@ export default function Workspace({
     [projects, setProjects] = useState<any[]>([]),
     [payload, setPayload] = useState<any>(null),
     [detail, setDetail] = useState<any>(null),
-    [materials, setMaterials] = useState<any[]>([]),
     [_clients, setClients] = useState<any[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
@@ -217,13 +216,11 @@ export default function Workspace({
       } else if (view === "Settings") {
         setData(await api("organizations/roles"));
       } else if (projectId) {
-        const [p, m, c] = await Promise.all([
+        const [p, c] = await Promise.all([
           api(`projects/${projectId}`),
-          api("materials"),
           api("clients"),
         ]);
         setDetail(p);
-        setMaterials(m);
         setClients(c);
         const endpoint: Record<string, string> = {
           Overview: "balances",
@@ -233,6 +230,7 @@ export default function Workspace({
           Billing: "invoices",
           Tasks: "tasks",
           Documents: "documents",
+          "Work Orders": "documents",
           Activity: "activity",
           Procurement: "purchase-orders",
         };
@@ -1792,132 +1790,17 @@ export default function Workspace({
                 </>
               )}
               {activeTab === "Work Orders" && (
-                <>
-                  <Section
-                    title="Work orders"
-                    action={
-                      can("workorder.manage") ? (
-                        <Button
-                          onClick={() =>
-                            setForm({
-                              title: "Create work order",
-                              path: projectPath("work-orders"),
-                              fields: [field("number", "Work order number")],
-                            })
-                          }
-                        >
-                          <Plus size={14} />
-                          Work order
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                  {detail.workOrders.map((wo: any) => (
-                    <section className="card order-card" key={wo.id}>
-                      <div className="order-heading">
-                        <div>
-                          <span className="eyebrow">WORK ORDER</span>
-                          <h2>{wo.number}</h2>
-                        </div>
-                        <div className="heading-actions">
-                          {status(wo.approvedAt ? "APPROVED" : "DRAFT")}
-                          <span className="muted">v{wo.version}</span>
-                          {!wo.approvedAt && can("project.approve") && (
-                            <Button
-                              variant="outline"
-                              onClick={() =>
-                                setForm({
-                                  title: "Approve work order",
-                                  path: projectPath(
-                                    `work-orders/${wo.id}/approve`,
-                                  ),
-                                  fields: [],
-                                })
-                              }
-                            >
-                              Approve
-                            </Button>
-                          )}
-                          {!wo.approvedAt && can("workorder.manage") && (
-                            <Button
-                              onClick={() =>
-                                setForm({
-                                  title: "Add BOQ item",
-                                  path: projectPath(
-                                    `work-orders/${wo.id}/items`,
-                                  ),
-                                  fields: [
-                                    {
-                                      name: "materialId",
-                                      label: "Catalog material",
-                                      options: materials
-                                        .filter((m) => m.active)
-                                        .map((m) => ({
-                                          value: m.id,
-                                          label: m.name,
-                                        })),
-                                    },
-                                    {
-                                      name: "ordered",
-                                      label: "Approved order quantity",
-                                      type: "number",
-                                      step: "0.0001",
-                                    },
-                                    {
-                                      name: "supplyRate",
-                                      label: "Contracted supply rate",
-                                      type: "number",
-                                      step: "0.01",
-                                    },
-                                    {
-                                      name: "installationRate",
-                                      label: "Installation rate",
-                                      type: "number",
-                                      step: "0.01",
-                                    },
-                                    {
-                                      name: "taxRate",
-                                      label: "Tax %",
-                                      type: "number",
-                                      step: "0.01",
-                                      defaultValue: "18",
-                                    },
-                                    {
-                                      name: "reason",
-                                      label: "Revision reason",
-                                    },
-                                  ],
-                                })
-                              }
-                            >
-                              <Plus size={14} />
-                              BOQ item
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      <DataTable
-                        rows={wo.items}
-                        columns={[
-                          {
-                            header: "Material",
-                            accessorFn: (r) => r.material.name,
-                          },
-                          col("ordered", "Ordered", number),
-                          col("supplyRate", "Supply rate", money),
-                          col("installationRate", "Installation rate", money),
-                          col("taxRate", "Tax %"),
-                        ]}
-                      />
-                    </section>
-                  ))}
-                  {!detail.workOrders.length && (
-                    <Empty
-                      title="No work orders"
-                      text="Create a work order and add its BOQ items before recording operations."
-                    />
+                <Documents
+                  key={`work-orders-${projectId}`}
+                  rows={filtered.filter(
+                    (document) => document.category === "WORK_ORDERS",
                   )}
-                </>
+                  api={api}
+                  base={projectPath("")}
+                  canUpload={can("document.manage")}
+                  reload={reload}
+                  workOrdersOnly
+                />
               )}
               {activeTab === "BOQ" && (
                 <>
@@ -2342,6 +2225,7 @@ export default function Workspace({
               )}
               {activeTab === "Documents" && (
                 <Documents
+                  key={`documents-${projectId}`}
                   rows={filtered}
                   api={api}
                   base={projectPath("")}
@@ -3752,12 +3636,14 @@ function Documents({
   base,
   canUpload,
   reload,
+  workOrdersOnly = false,
 }: {
   rows: any[];
   api: Api;
   base: string;
   canUpload: boolean;
   reload: () => Promise<void>;
+  workOrdersOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -3765,12 +3651,18 @@ function Documents({
   return (
     <>
       <Section
-        title="Private project documents"
+        title={
+          workOrdersOnly ? "Work order documents" : "Private project documents"
+        }
         action={
           canUpload ? (
             <label className="button outline file-button">
               <Upload size={14} />
-              {busy ? "Uploading…" : "Upload document"}
+              {busy
+                ? "Uploading…"
+                : workOrdersOnly
+                  ? "Upload work order"
+                  : "Upload document"}
               <input
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg"
@@ -3785,7 +3677,7 @@ function Documents({
                       name: file.name,
                       size: file.size,
                       mimeType: file.type,
-                      category,
+                      category: workOrdersOnly ? "WORK_ORDERS" : category,
                     });
                     const content = new FormData();
                     content.append("file", file);
@@ -3807,7 +3699,7 @@ function Documents({
           ) : undefined
         }
       />
-      {canUpload && (
+      {canUpload && !workOrdersOnly && (
         <label>
           Upload folder
           <select
@@ -3880,8 +3772,9 @@ function Documents({
         ]}
       />
       <p className="table-note">
-        Files are available after file type and size checks. Malware scanning is
-        optional and runs when configured.
+        {workOrdersOnly
+          ? "Work orders uploaded during project creation appear here. Upload additional PDF, PNG or JPEG files up to 10 MB."
+          : "Files are available after file type and size checks. Malware scanning is optional and runs when configured."}
       </p>
     </>
   );

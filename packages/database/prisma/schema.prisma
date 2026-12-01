@@ -592,6 +592,7 @@ model Document {
   name        String
   objectKey   String   @unique
   mimeType    String
+  category    String?
   size        Int
   status      String   @default("QUARANTINED")
   createdBy   String
