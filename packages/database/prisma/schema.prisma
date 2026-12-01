@@ -461,6 +461,7 @@ model StockMovement {
   reference   String
   reason      String
   actorId     String
+  details     Json?
   effectiveAt DateTime     @default(now())
   createdAt   DateTime     @default(now())
 
@@ -478,6 +479,7 @@ model Installation {
   area       String
   reportDate DateTime
   notes      String         @default("")
+  details    Json?
   status     ApprovalStatus @default(DRAFT)
   reason     String?
   createdBy  String

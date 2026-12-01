@@ -381,7 +381,9 @@ export default function AttendanceReport({
                               <b>{employee.name}</b>
                               <small>{employee.email}</small>
                               <small>
-                                {employee.role.replaceAll("_", " ")}
+                                {employee.role === "PROCUREMENT_OFFICER"
+                                  ? "SUPPLY COORDINATOR"
+                                  : employee.role.replaceAll("_", " ")}
                                 {employee.active ? "" : " · Inactive"}
                               </small>
                             </th>

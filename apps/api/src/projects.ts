@@ -622,7 +622,7 @@ export class ProjectsController {
         ]);
         if (activity.some(Boolean))
           throw new ConflictException(
-            "Quantity cannot be reduced and item type cannot change after procurement, progress or billing has been recorded",
+            "Quantity cannot be reduced and item type cannot change after supply, progress or billing has been recorded",
           );
       }
       await tx.workOrderRevision.create({

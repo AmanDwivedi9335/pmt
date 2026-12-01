@@ -724,73 +724,74 @@ describe("phase 3 historical import", () => {
     expect(await db.importBatch.count({ where: { projectId } })).toBe(before);
   });
 });
-describe("phase 4 procurement and immutable stock", () => {
+describe("phase 4 supply and immutable stock", () => {
   it("shows acceptance balances without invented stock movements", async () => {
     const b = (await get(`projects/${projectId}/balances`)).body[0];
     expect(b.pendingSupply).toBe("2100");
     expect(b.pendingInstallation).toBe("2408");
     expect(b.available).toBe("308");
   });
-  it("approves a PO, dispatches and records a partial receipt with damaged goods", async () => {
-    const supplier = await post("suppliers", {
-      name: "Safety materials supplier",
-    });
-    const po = await post(
-      `projects/${projectId}/purchase-orders`,
-      {
-        number: "PO-001",
-        supplierId: supplier.body.id,
-        lines: [{ boqItemId: itemId, quantity: "100", rate: "80" }],
-      },
-      randomUUID(),
+  it("records direct supply, damaged goods and delivery details without purchase orders", async () => {
+    expect((await get(`projects/${projectId}/purchase-orders`)).status).toBe(
+      404,
     );
-    expect(po.status, JSON.stringify(po.body)).toBe(201);
-    expect(
-      (
-        await post(
-          `projects/${projectId}/purchase-orders/${po.body.id}/approve`,
-        )
-      ).status,
-    ).toBe(201);
-    const dispatch = await post(
-      `projects/${projectId}/dispatches`,
-      {
-        purchaseLineId: po.body.lines[0].id,
-        quantity: "100",
-        challan: "DC-001",
-      },
-      randomUUID(),
-    );
-    expect(dispatch.status).toBe(201);
-    const key = randomUUID(),
-      body = {
-        dispatchId: dispatch.body.id,
-        reference: "GR-001",
-        accepted: "50",
+    const key = randomUUID();
+    const body = {
+      boqItemId: itemId,
+      quantity: "50",
+      reference: "GR-001",
+      details: {
+        deliveryDate: "2026-10-01",
+        suppliedBy: "Material supplier",
+        receivedBy: "Site storekeeper",
+        deliveryLocation: "Basement store",
         damaged: "10",
         rejected: "0",
-      };
-    const receipt = await post(
-      `projects/${projectId}/goods-receipts`,
-      body,
-      key,
-    );
+        conditionNotes: "Ten damaged in transit",
+      },
+    };
+    const receipt = await post(`projects/${projectId}/receipts`, body, key);
     expect(receipt.status, JSON.stringify(receipt.body)).toBe(201);
+    expect(receipt.body.details.delivered).toBe("60");
     expect(
-      (await post(`projects/${projectId}/goods-receipts`, body, key)).body.id,
+      (await post(`projects/${projectId}/receipts`, body, key)).body.id,
     ).toBe(receipt.body.id);
     expect(
       (await get(`projects/${projectId}/balances`)).body[0].available,
     ).toBe("358");
     expect(
+      (await post(`projects/${projectId}/receipts`, body, randomUUID())).status,
+    ).toBe(409);
+    expect(
       (
         await post(
-          `projects/${projectId}/goods-receipts`,
-          { ...body, reference: "GR-002", accepted: "50" },
+          `projects/${projectId}/receipts`,
+          {
+            ...body,
+            reference: "FUTURE",
+            details: { ...body.details, deliveryDate: "2099-01-01" },
+          },
           randomUUID(),
         )
       ).status,
     ).toBe(409);
+    expect(
+      (
+        await post(
+          `projects/${projectId}/receipts`,
+          {
+            ...body,
+            reference: "NO-CONDITION",
+            details: { ...body.details, conditionNotes: "" },
+          },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(400);
+    const ledger = await get(`projects/${projectId}/movements`);
+    expect(
+      ledger.body.find((r: any) => r.id === receipt.body.id).actorName,
+    ).toBe("Operations");
   });
   it("makes receipt retries idempotent and rejects changed payloads with reused keys", async () => {
     const key = randomUUID(),

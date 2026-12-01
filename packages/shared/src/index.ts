@@ -117,7 +117,7 @@ export const roleDefaults: Record<string, string[]> = {
     "project.approve",
     "workorder.manage",
     "import.create",
-    "procurement.manage",
+    "stock.create",
     "stock.reverse",
     "installation.verify",
     "installation.approve",
@@ -131,7 +131,7 @@ export const roleDefaults: Record<string, string[]> = {
     "task.manage",
     "document.manage",
   ],
-  PROCUREMENT_OFFICER: [...view, "procurement.manage", "material.manage"],
+  SUPPLY_COORDINATOR: [...view, "stock.create", "material.manage"],
   STOREKEEPER: [...view, "stock.create"],
   ACCOUNTS: [
     ...view,

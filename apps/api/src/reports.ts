@@ -291,6 +291,8 @@ export class ReportsController {
     const progress = wb.addWorksheet("Material progress");
     progress.columns = [
       { header: "Material", key: "material", width: 32 },
+      { header: "Work order", key: "workOrderNumber", width: 22 },
+      { header: "Item code", key: "itemCode", width: 18 },
       { header: "UOM", key: "uom", width: 12 },
       ...[
         "ordered",
@@ -351,6 +353,215 @@ export class ReportsController {
         };
       }),
     );
+    const [movements, installations, visits, payments] = await Promise.all([
+      this.db.stockMovement.findMany({
+        where: { orgId: ctx.orgId, projectId: id, effectiveAt: { lte: asOf } },
+        include: { boqItem: { include: { material: true } } },
+        orderBy: [{ effectiveAt: "desc" }, { id: "desc" }],
+      }),
+      this.db.installation.findMany({
+        where: { orgId: ctx.orgId, projectId: id, createdAt: { lte: asOf } },
+        include: { boqItem: { include: { material: true } } },
+        orderBy: [{ reportDate: "desc" }, { id: "desc" }],
+      }),
+      this.db.siteVisit.findMany({
+        where: {
+          orgId: ctx.orgId,
+          punchedInAt: { lte: asOf },
+          OR: [{ punchProjectId: id }, { projectIds: { has: id } }],
+        },
+        orderBy: [{ punchedInAt: "desc" }, { id: "desc" }],
+      }),
+      this.db.payment.findMany({
+        where: { orgId: ctx.orgId, projectId: id, createdAt: { lte: asOf } },
+        include: {
+          allocations: {
+            where: { createdAt: { lte: asOf } },
+            include: { invoice: { select: { number: true } } },
+          },
+        },
+        orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+      }),
+    ]);
+    const [users, staff] = await Promise.all([
+      this.db.user.findMany({
+        where: {
+          id: {
+            in: [
+              ...new Set([
+                ...movements.map((row) => row.actorId),
+                ...installations.flatMap((row) => [
+                  row.createdBy,
+                  ...(row.approvedBy ? [row.approvedBy] : []),
+                ]),
+              ]),
+            ],
+          },
+        },
+        select: { id: true, name: true },
+      }),
+      this.db.membership.findMany({
+        where: {
+          orgId: ctx.orgId,
+          id: { in: visits.map((row) => row.membershipId) },
+        },
+        select: { id: true, user: { select: { name: true } } },
+      }),
+    ]);
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    const when = (value: Date | null) =>
+      value ? value.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "";
+    const register = (
+      name: string,
+      headers: string[],
+      records: unknown[][],
+    ) => {
+      const sheet = wb.addWorksheet(name);
+      sheet.addRow(headers);
+      for (const record of records) sheet.addRow(record);
+      sheet.columns.forEach((column) => {
+        column.width = 24;
+      });
+      sheet.getRow(1).font = { bold: true };
+      sheet.views = [{ state: "frozen", ySplit: 1 }];
+      sheet.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: 1, column: headers.length },
+      };
+    };
+    register(
+      "Supply ledger",
+      [
+        "Effective at (IST)",
+        "Posted at (IST)",
+        "Material",
+        "UOM",
+        "Movement",
+        "Stock change",
+        "Reference",
+        "Delivered",
+        "Damaged",
+        "Rejected",
+        "Supplied by",
+        "Received by",
+        "Location",
+        "Vehicle",
+        "Transporter",
+        "Condition",
+        "Notes",
+        "Recorded by",
+      ],
+      movements.map((row) => {
+        const d = (row.details || {}) as Record<string, string>;
+        return [
+          when(row.effectiveAt),
+          when(row.createdAt),
+          row.boqItem.material.name,
+          row.boqItem.material.uom,
+          row.kind,
+          row.quantity,
+          row.reference,
+          d.delivered,
+          d.damaged,
+          d.rejected,
+          d.suppliedBy,
+          d.receivedBy,
+          d.deliveryLocation,
+          d.vehicleNumber,
+          d.transporter,
+          d.conditionNotes,
+          row.reason,
+          names.get(row.actorId) || "Former user",
+        ];
+      }),
+    );
+    register(
+      "Installation register",
+      [
+        "Report date",
+        "Material",
+        "UOM",
+        "Installed quantity",
+        "Area",
+        "Visited by",
+        "Agency",
+        "Attendance visit ID",
+        "Work hours",
+        "Site payment",
+        "Payee",
+        "Voucher",
+        "Purpose",
+        "Pending work",
+        "Notes",
+        "Status (current)",
+        "Reported by",
+        "Approved by",
+        "Approved at (IST)",
+        "Review reason",
+      ],
+      installations.map((row) => {
+        const d = (row.details || {}) as Record<string, string>;
+        return [
+          row.reportDate.toISOString().slice(0, 10),
+          row.boqItem.material.name,
+          row.boqItem.material.uom,
+          row.quantity,
+          row.area,
+          d.visitedBy,
+          d.contractor,
+          d.siteVisitId,
+          d.workHours,
+          d.amountPaid,
+          d.paidTo,
+          d.paymentReference,
+          d.paymentPurpose,
+          d.pendingWork,
+          row.notes,
+          row.status,
+          names.get(row.createdBy) || "Former user",
+          row.approvedBy ? names.get(row.approvedBy) : "",
+          when(row.approvedAt),
+          row.reason,
+        ];
+      }),
+    );
+    register(
+      "Site visits",
+      [
+        "Visitor",
+        "Visit ID",
+        "Punch in (IST)",
+        "Punch out (IST)",
+        "Arrival verification",
+      ],
+      visits.map((row) => [
+        staff.find((member) => member.id === row.membershipId)?.user.name ||
+          "Former team member",
+        row.id,
+        when(row.punchedInAt),
+        row.punchedOutAt && row.punchedOutAt <= asOf
+          ? when(row.punchedOutAt)
+          : "",
+        (row.punchInLocation as { verification?: { status?: string } })
+          .verification?.status || "UNCONFIGURED",
+      ]),
+    );
+    register(
+      "Customer receipts",
+      ["Received date", "Reference", "Amount received", "Invoice allocations"],
+      payments.map((row) => [
+        row.receivedAt.toISOString().slice(0, 10),
+        row.reference,
+        row.amount,
+        row.allocations
+          .map((a) => `${a.invoice.number}: ${a.amount}`)
+          .join("; "),
+      ]),
+    );
+    meta.addRow([
+      "Register notes",
+      "All amounts use the organization currency. Site payments are reported expenses separate from customer receipts. Installation status is current; registers contain records known now through the selected cutoff. Historical openings have no invented delivery or visit details.",
+    ]);
     await this.db.$transaction((tx) =>
       audit(tx, ctx, "report.exported", id, { asOf: asOf.toISOString() }),
     );

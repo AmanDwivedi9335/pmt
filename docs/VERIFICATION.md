@@ -1,5 +1,13 @@
 # Executed verification - 28 October 2026
 
+## Supply, installation and billing alignment - 1 December 2026
+
+- Removed purchase workflow screens and routes; retained historical database records and compatibility for existing supply staff permissions.
+- API/web TypeScript checks, changed-file ESLint, and the optimized production web build passed.
+- Fifteen focused tests passed across operational detail validation, controller policies, domain invariants and Excel register export. Export verification reads the generated workbook back and checks 101 deliveries, damaged quantities, site vouchers and customer allocations.
+- The new browser test passed against the current local web code with mocked API responses. It records delivery and installation details, checks their submitted payloads and displayed records, confirms procurement is absent, and checks billing eligibility, retention and customer receipts.
+- Real database integration suites (`operations.test.ts` and `boq.test.ts`) timed out in setup because the dedicated local MongoDB service was unavailable. Docker Desktop's engine was also unavailable. Those suites and full database-backed browser acceptance remain unverified for this change.
+
 ## Work order upload investigation - 1 December 2026
 
 The public portal at `https://web-sepia-nine.vercel.app` still serves a project form that uploads directly to the signed storage URL. The reported URL targets `localhost:9000`, so the browser attempts to contact storage on the user's computer. The remote `main` branch is at `018325f`; the existing local API-upload fix, `5e3717e`, has not been pushed. The current working tree also contains Google Drive integration changes that require deployment with the web/API/worker and matching server-side configuration.

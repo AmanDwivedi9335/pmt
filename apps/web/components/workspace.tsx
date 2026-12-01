@@ -12,7 +12,6 @@ import {
   FolderKanban,
   ClipboardList,
   Boxes,
-  Truck,
   Warehouse,
   Hammer,
   Receipt,
@@ -99,7 +98,6 @@ const tabs = [
   "Overview",
   "Work Orders",
   "BOQ",
-  "Procurement",
   "Supply",
   "Installation",
   "Billing",
@@ -121,10 +119,14 @@ const number = (v: any) =>
   v === null || v === undefined
     ? "—"
     : Number(v).toLocaleString("en-IN", { maximumFractionDigits: 4 });
+const roleLabel = (v: string) =>
+  v === "PROCUREMENT_OFFICER" ? "SUPPLY COORDINATOR" : v.replaceAll("_", " ");
+const permissionLabel = (v: string) =>
+  v === "procurement.manage" ? "stock.create" : v;
+const timestamp = (v: any) =>
+  v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—";
 const status = (v: string) => (
-  <span className={`badge status-${v.toLowerCase()}`}>
-    {v.replaceAll("_", " ")}
-  </span>
+  <span className={`badge status-${v.toLowerCase()}`}>{roleLabel(v)}</span>
 );
 export default function Workspace({
   me,
@@ -155,22 +157,27 @@ export default function Workspace({
     [mobile, setMobile] = useState(false),
     [search, setSearch] = useState(""),
     [taskMode, setTaskMode] = useState("List"),
+    [registerPage, setRegisterPage] = useState(1),
+    [supportPage, setSupportPage] = useState(1),
     [myTaskPage, setMyTaskPage] = useState(1),
     [myTaskState, setMyTaskState] = useState("open");
   const membership = me.memberships.find((m: any) => m.orgId === org),
-    can = (p: string) => membership?.role.permissions.includes(p);
+    can = (p: string) =>
+      membership?.role.permissions.includes(p) ||
+      (p === "stock.create" &&
+        membership?.role.permissions.includes("procurement.manage"));
   const siteEngineer = membership?.role.name === "SITE_ENGINEER";
   const currency = membership?.organization.currency || "INR";
   const money = (v: any) =>
     new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(Number(v || 0));
   const projectViews = [
     "Work Orders",
-    "Procurement",
-    "Inventory",
+    "Supply",
     "Installation",
     "Billing",
     "Tasks",
@@ -185,7 +192,7 @@ export default function Workspace({
       : (
           { Inventory: "Supply", Reports: "Overview" } as Record<string, string>
         )[view] || view;
-  const dataKey = `${org}:${view}:${projectId}:${activeTab}`;
+  const dataKey = `${org}:${view}:${projectId}:${activeTab}:${registerPage}:${supportPage}`;
   const data = payload?.key === dataKey ? payload.value : null;
   const setData = (value: any) => setPayload({ key: dataKey, value });
   const reload = useCallback(async () => {
@@ -233,23 +240,52 @@ export default function Workspace({
           Documents: "documents",
           "Work Orders": "documents",
           Activity: "activity",
-          Procurement: "purchase-orders",
         };
-        setData(
-          endpoint[activeTab]
-            ? await api(`projects/${projectId}/${endpoint[activeTab]}`)
-            : null,
-        );
+        if (["Supply", "Installation", "Billing"].includes(activeTab)) {
+          const [rows, balances, visits, payments] = await Promise.all([
+            api(
+              `projects/${projectId}/${endpoint[activeTab]}?page=${registerPage}`,
+            ),
+            api(`projects/${projectId}/balances`),
+            activeTab === "Installation"
+              ? api(`projects/${projectId}/site-visits?page=${supportPage}`)
+              : Promise.resolve([]),
+            activeTab === "Billing"
+              ? api(`projects/${projectId}/payments?page=${supportPage}`)
+              : Promise.resolve([]),
+          ]);
+          setData({ rows, balances, visits, payments });
+        } else {
+          setData(
+            endpoint[activeTab]
+              ? await api(`projects/${projectId}/${endpoint[activeTab]}`)
+              : null,
+          );
+        }
       }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [api, view, projectId, activeTab, myTaskPage, myTaskState, siteEngineer]);
+  }, [
+    api,
+    view,
+    projectId,
+    activeTab,
+    myTaskPage,
+    myTaskState,
+    siteEngineer,
+    registerPage,
+    supportPage,
+  ]);
   useEffect(() => {
     void reload();
   }, [reload]);
+  useEffect(() => {
+    setRegisterPage(1);
+    setSupportPage(1);
+  }, [org, projectId, activeTab]);
   useEffect(() => {
     setProjectId("");
     setDetail(null);
@@ -425,15 +461,23 @@ export default function Workspace({
   }));
   function stockForm(kind = "receipts") {
     setForm({
-      title: kind === "returns" ? "Return stock" : "Record accepted receipt",
+      title: kind === "returns" ? "Return stock" : "Record material supply",
       path: projectPath(kind),
       fields: [
         {
           name: "boqItemId",
           label: "Material / BOQ item",
-          options: itemOptions,
+          options: itemOptions.filter(
+            (o: Option) =>
+              boq.find((i: any) => i.id === o.value)?.itemType !== "SERVICE",
+          ),
         },
-        { name: "quantity", label: "Quantity", type: "number", step: "0.0001" },
+        {
+          name: "quantity",
+          label: kind === "returns" ? "Returned quantity" : "Accepted quantity",
+          type: "number",
+          step: "0.0001",
+        },
         {
           name: "reference",
           label:
@@ -446,7 +490,54 @@ export default function Workspace({
           label: kind === "returns" ? "Reason for return" : "Receipt notes",
           required: kind === "returns",
         },
+        ...(kind === "returns"
+          ? []
+          : [
+              { name: "deliveryDate", label: "Delivery date", type: "date" },
+              { name: "suppliedBy", label: "Supplied by / sender" },
+              { name: "receivedBy", label: "Received and checked by" },
+              { name: "deliveryLocation", label: "Delivery location / store" },
+              {
+                name: "vehicleNumber",
+                label: "Vehicle number",
+                required: false,
+              },
+              {
+                name: "transporter",
+                label: "Transporter / driver",
+                required: false,
+              },
+              {
+                name: "damaged",
+                label: "Damaged quantity (excluded from stock)",
+                type: "number",
+                step: "0.0001",
+                defaultValue: "0",
+              },
+              {
+                name: "rejected",
+                label: "Rejected quantity (excluded from stock)",
+                type: "number",
+                step: "0.0001",
+                defaultValue: "0",
+              },
+              {
+                name: "conditionNotes",
+                label: "Condition / damage / rejection details",
+                required: false,
+              },
+            ]),
       ],
+      build:
+        kind === "returns"
+          ? undefined
+          : ({ boqItemId, quantity, reference, notes, ...details }) => ({
+              boqItemId,
+              quantity,
+              reference,
+              notes,
+              details,
+            }),
     });
   }
   function installForm() {
@@ -463,8 +554,75 @@ export default function Workspace({
         },
         { name: "area", label: "Floor / zone / area" },
         { name: "reportDate", label: "Progress date", type: "date" },
-        { name: "notes", label: "Site notes", required: false },
+        { name: "visitedBy", label: "Site visitor / installer / team" },
+        {
+          name: "contractor",
+          label: "Contractor / installation agency",
+          required: false,
+        },
+        {
+          name: "siteVisitId",
+          label: "Link attendance visit (optional)",
+          required: false,
+          options: (data?.visits || [])
+            .filter(
+              (v: any) =>
+                can("installation.approve") ||
+                v.membershipId === membership?.id,
+            )
+            .map((v: any) => ({
+              value: v.id,
+              label: `${v.visitorName} · ${timestamp(v.punchedInAt)}`,
+            })),
+        },
+        {
+          name: "workHours",
+          label: "Work hours",
+          type: "number",
+          step: "0.01",
+          defaultValue: "0",
+        },
+        {
+          name: "amountPaid",
+          label: `Site payment made (${currency})`,
+          type: "number",
+          step: "0.01",
+          defaultValue: "0",
+          hint: "Record a payment once, on one report. This is a site expense, separate from customer collections.",
+        },
+        { name: "paidTo", label: "Paid to", required: false },
+        {
+          name: "paymentReference",
+          label: "Site payment / voucher reference",
+          required: false,
+        },
+        { name: "paymentPurpose", label: "Payment purpose", required: false },
+        {
+          name: "pendingWork",
+          label: "Pending work / blockers / next visit",
+          required: false,
+        },
+        {
+          name: "notes",
+          label: "Work completed / site notes",
+          required: false,
+        },
       ],
+      build: ({
+        boqItemId,
+        quantity,
+        area,
+        reportDate,
+        notes,
+        ...details
+      }) => ({
+        boqItemId,
+        quantity,
+        area,
+        reportDate,
+        notes,
+        details,
+      }),
     });
   }
   function transition(row: any, next: string) {
@@ -491,7 +649,18 @@ export default function Workspace({
             { value: "INSTALLATION", label: "Installation" },
           ],
         },
-        { name: "boqItemId", label: "Eligible material", options: itemOptions },
+        {
+          name: "boqItemId",
+          label: "Eligible material",
+          options: itemOptions.map((o: Option) => {
+            const b = data?.balances?.find((r: any) => r.id === o.value);
+            return {
+              ...o,
+              label: `${o.label} � supply unbilled ${number(b?.supplyUnbilled)} / installation unbilled ${number(b?.installationUnbilled)} ${b?.uom || ""}`,
+            };
+          }),
+          hint: "Choose the billing type and use its eligible unbilled quantity. Only approved installation is billable.",
+        },
         { name: "quantity", label: "Quantity", type: "number", step: "0.0001" },
         { name: "dueDate", label: "Payment due date", type: "date" },
         {
@@ -672,8 +841,7 @@ export default function Workspace({
     ["Projects", FolderKanban],
     ["Work Orders", ClipboardList],
     ["Materials", Boxes],
-    ["Procurement", Truck],
-    ["Inventory", Warehouse],
+    ["Supply", Warehouse],
     ["Installation", Hammer],
     ["Billing", Receipt],
     ["Tasks", CheckSquare],
@@ -684,8 +852,9 @@ export default function Workspace({
     ["Settings", Settings],
     ["Account security", ShieldCheck],
   ] as const;
-  const filtered = Array.isArray(data)
-    ? data.filter((row: any) =>
+  const records = Array.isArray(data) ? data : data?.rows || [];
+  const filtered = Array.isArray(records)
+    ? records.filter((row: any) =>
         JSON.stringify(row).toLowerCase().includes(search.toLowerCase()),
       )
     : [];
@@ -717,7 +886,7 @@ export default function Workspace({
               )
               .map((role: { id: string; name: string }) => ({
                 value: role.id,
-                label: role.name.replaceAll("_", " "),
+                label: roleLabel(role.name),
               })),
           },
           ...(direct
@@ -811,7 +980,7 @@ export default function Workspace({
             </span>
             <span>
               <b>{me.user.name}</b>
-              <small>{membership?.role.name.replaceAll("_", " ")}</small>
+              <small>{roleLabel(membership?.role.name || "")}</small>
             </span>
             <LogOut size={15} />
           </button>
@@ -1705,14 +1874,18 @@ export default function Workspace({
             <DataTable
               rows={filtered}
               columns={[
-                col("name", "Role", (v) => v.replaceAll("_", " ")),
+                col("name", "Role", roleLabel),
                 {
                   header: "Permissions",
                   cell: ({ row }) => (
                     <div className="permission-list">
-                      {row.original.permissions.map((p: string) => (
+                      {[
+                        ...new Set<string>(
+                          row.original.permissions.map(permissionLabel),
+                        ),
+                      ].map((p: string) => (
                         <span className="badge" key={p}>
-                          {p}
+                          {permissionLabel(p)}
                         </span>
                       ))}
                     </div>
@@ -1725,13 +1898,15 @@ export default function Workspace({
                       variant="ghost"
                       onClick={() =>
                         setForm({
-                          title: `Configure ${row.original.name}`,
+                          title: `Configure ${roleLabel(row.original.name)}`,
                           path: "organizations/roles",
                           fields: [
                             {
                               name: "permissions",
                               label: "Permissions (comma separated)",
-                              defaultValue: row.original.permissions.join(", "),
+                              defaultValue: row.original.permissions
+                                .map(permissionLabel)
+                                .join(", "),
                               hint: "Use permission names from the current role catalog. Invalid names are rejected.",
                             },
                           ],
@@ -1829,8 +2004,10 @@ export default function Workspace({
               )}
               {activeTab === "Supply" && (
                 <>
+                  <Section title="Supply and material balance" />
+                  <BalanceTable rows={data?.balances || []} />
                   <Section
-                    title="Stock movement ledger"
+                    title="Delivery register and stock ledger"
                     action={
                       <>
                         {can("stock.reverse") && (
@@ -1844,7 +2021,7 @@ export default function Workspace({
                         {can("stock.create") && (
                           <Button onClick={() => stockForm()}>
                             <Plus size={14} />
-                            Goods receipt
+                            Record supply
                           </Button>
                         )}
                       </>
@@ -1853,16 +2030,76 @@ export default function Workspace({
                   <DataTable
                     rows={filtered}
                     columns={[
-                      col("createdAt", "Posted", date),
+                      {
+                        header: "Delivery / effective date",
+                        accessorFn: (r) =>
+                          r.details?.deliveryDate || r.effectiveAt,
+                        cell: ({ getValue }) => date(getValue()),
+                      },
+                      col("createdAt", "Recorded at", timestamp),
                       {
                         header: "Material",
                         accessorFn: (r) => r.boqItem.material.name,
                       },
+                      {
+                        header: "UOM",
+                        accessorFn: (r) => r.boqItem.material.uom,
+                      },
+                      {
+                        header: "Work order",
+                        accessorFn: (r) => r.boqItem.workOrder.number,
+                      },
+                      {
+                        header: "SKU / item code",
+                        accessorFn: (r) =>
+                          r.boqItem.itemCode || r.boqItem.material.sku,
+                      },
                       col("kind", "Movement", status),
-                      col("quantity", "Quantity", number),
+                      col("quantity", "Stock change (accepted)", number),
+                      {
+                        header: "Delivered",
+                        accessorFn: (r) => r.details?.delivered || "—",
+                      },
+                      {
+                        header: "Damaged",
+                        accessorFn: (r) => r.details?.damaged || "—",
+                      },
+                      {
+                        header: "Rejected",
+                        accessorFn: (r) => r.details?.rejected || "—",
+                      },
+                      {
+                        header: "Supplied by",
+                        accessorFn: (r) => r.details?.suppliedBy || "—",
+                      },
+                      {
+                        header: "Received by",
+                        accessorFn: (r) => r.details?.receivedBy || "—",
+                      },
+                      {
+                        header: "Location",
+                        accessorFn: (r) => r.details?.deliveryLocation || "—",
+                      },
+                      {
+                        header: "Vehicle / transporter",
+                        accessorFn: (r) =>
+                          [r.details?.vehicleNumber, r.details?.transporter]
+                            .filter(Boolean)
+                            .join(" · ") || "—",
+                      },
+                      {
+                        header: "Condition",
+                        accessorFn: (r) => r.details?.conditionNotes || "—",
+                      },
+                      col("actorName", "Recorded by"),
                       col("reference", "Reference"),
                       col("reason", "Notes"),
                     ]}
+                  />
+                  <RegisterPagination
+                    page={registerPage}
+                    count={records.length}
+                    onPage={setRegisterPage}
                   />
                   <p className="table-note">
                     Accepted receipts add stock. Approved installation consumes
@@ -1872,6 +2109,8 @@ export default function Workspace({
               )}
               {activeTab === "Installation" && (
                 <>
+                  <Section title="Installed and pending materials" />
+                  <BalanceTable rows={data?.balances || []} />
                   <Section
                     title="Installation reports"
                     action={
@@ -1891,8 +2130,65 @@ export default function Workspace({
                         header: "Material",
                         accessorFn: (r) => r.boqItem.material.name,
                       },
+                      {
+                        header: "Work order",
+                        accessorFn: (r) => r.boqItem.workOrder.number,
+                      },
                       col("area", "Area"),
-                      col("quantity", "Quantity", number),
+                      col("quantity", "Installed quantity", number),
+                      {
+                        header: "Linked attendance",
+                        accessorFn: (r) => {
+                          const visit = data?.visits?.find(
+                            (v: any) => v.id === r.details?.siteVisitId,
+                          );
+                          return visit
+                            ? `${visit.visitorName} � ${timestamp(visit.punchedInAt)}`
+                            : r.details?.siteVisitId || "�";
+                        },
+                      },
+                      {
+                        header: "UOM",
+                        accessorFn: (r) => r.boqItem.material.uom,
+                      },
+                      {
+                        header: "Visited / installed by",
+                        accessorFn: (r) => r.details?.visitedBy || "—",
+                      },
+                      {
+                        header: "Agency",
+                        accessorFn: (r) => r.details?.contractor || "—",
+                      },
+                      {
+                        header: "Work hours",
+                        accessorFn: (r) => r.details?.workHours || "—",
+                      },
+                      {
+                        header: "Site payment",
+                        accessorFn: (r) => r.details?.amountPaid,
+                        cell: ({ getValue }) =>
+                          getValue() == null ? "—" : money(getValue()),
+                      },
+                      {
+                        header: "Payee / voucher / purpose",
+                        accessorFn: (r) =>
+                          [
+                            r.details?.paidTo,
+                            r.details?.paymentReference,
+                            r.details?.paymentPurpose,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "—",
+                      },
+                      {
+                        header: "Pending work / blockers",
+                        accessorFn: (r) => r.details?.pendingWork || "—",
+                      },
+                      col("notes", "Work notes"),
+                      col("createdByName", "Reported by"),
+                      col("approvedByName", "Approved by"),
+                      col("approvedAt", "Approved at", timestamp),
+                      col("reason", "Review / reversal reason"),
                       col("status", "Status", status),
                       {
                         header: "Workflow",
@@ -1950,10 +2246,53 @@ export default function Workspace({
                       },
                     ]}
                   />
+                  <p className="table-note">
+                    Only approved installation reduces stock and becomes
+                    billable. Pending quantities above include all work still
+                    awaiting approval. Site payments are reported expenses,
+                    separate from customer receipts.
+                  </p>
+                  <RegisterPagination
+                    page={registerPage}
+                    count={records.length}
+                    onPage={setRegisterPage}
+                  />
+                  <Section title="Site attendance visits (IST)" />
+                  <DataTable
+                    rows={data?.visits || []}
+                    columns={[
+                      col("visitorName", "Visitor"),
+                      col("punchedInAt", "Punch in", timestamp),
+                      col("punchedOutAt", "Punch out", timestamp),
+                      {
+                        header: "Attendance",
+                        accessorFn: (r) =>
+                          r.punchInLocation?.verification?.status ||
+                          "UNCONFIGURED",
+                      },
+                      {
+                        header: "Visit",
+                        accessorFn: (r) =>
+                          r.punchedOutAt ? "Completed" : "On site",
+                      },
+                    ]}
+                  />
+                  <RegisterPagination
+                    page={supportPage}
+                    count={data?.visits?.length || 0}
+                    onPage={setSupportPage}
+                  />
                 </>
               )}
               {activeTab === "Billing" && (
                 <>
+                  <Section title="Billing eligibility by material" />
+                  <BalanceTable rows={data?.balances || []} />
+                  <p className="table-note">
+                    Supply billing uses accepted net supplies. Installation
+                    billing uses approved work. Issued quantities are deducted
+                    from eligibility; drafts are checked again when issued.
+                  </p>
                   <Section
                     title="Invoices & collections"
                     action={
@@ -1970,6 +2309,20 @@ export default function Workspace({
                     columns={[
                       col("number", "Invoice"),
                       col("kind", "Type"),
+                      {
+                        header: "Materials / quantities / rates",
+                        accessorFn: (r) =>
+                          r.lines
+                            .map(
+                              (l: any) =>
+                                `${l.boqItem.material.name}: ${number(l.quantity)} ${l.boqItem.material.uom} × ${money(l.rate)}`,
+                            )
+                            .join("; "),
+                      },
+                      col("issuedAt", "Issued", date),
+                      col("subtotal", "Subtotal", money),
+                      col("tax", "Tax", money),
+                      col("retention", "Retention", money),
                       col("status", "Status", status),
                       col("total", "Total", money),
                       col("paid", "Paid", money),
@@ -2029,22 +2382,40 @@ export default function Workspace({
                       },
                     ]}
                   />
+                  <RegisterPagination
+                    page={registerPage}
+                    count={records.length}
+                    onPage={setRegisterPage}
+                  />
+                  <Section title="Customer payment register" />
+                  <DataTable
+                    rows={data?.payments || []}
+                    columns={[
+                      col("receivedAt", "Received", date),
+                      col("reference", "Payment reference"),
+                      col("amount", "Amount received", money),
+                      {
+                        header: "Invoice allocations",
+                        accessorFn: (r) =>
+                          r.allocations
+                            .map(
+                              (a: any) =>
+                                `${a.invoice.number} (${a.invoice.kind}): ${money(a.amount)}`,
+                            )
+                            .join("; ") || "Unallocated advance",
+                      },
+                    ]}
+                  />
+                  <RegisterPagination
+                    page={supportPage}
+                    count={data?.payments?.length || 0}
+                    onPage={setSupportPage}
+                  />
                   <p className="table-note">
                     Historical billed quantities remain opening balances. They
                     do not represent issued invoices or customer payments.
                   </p>
                 </>
-              )}
-              {activeTab === "Procurement" && (
-                <Procurement
-                  data={filtered}
-                  api={api}
-                  base={projectPath("")}
-                  can={can}
-                  items={itemOptions}
-                  setForm={setForm}
-                  setError={setError}
-                />
               )}
               {activeTab === "Tasks" && (
                 <>
@@ -2189,7 +2560,6 @@ export default function Workspace({
                                       "Accountant",
                                       "Billing",
                                       "Stores",
-                                      "Procurement",
                                     ].map((v) => ({ value: v, label: v })),
                                   },
                                   {
@@ -2995,12 +3365,45 @@ export function DataTable({
     </div>
   );
 }
+function RegisterPagination({
+  page,
+  count,
+  onPage,
+}: {
+  page: number;
+  count: number;
+  onPage: (page: number) => void;
+}) {
+  return (
+    <div className="form-actions" aria-label="Register pagination">
+      <Button
+        variant="outline"
+        disabled={page === 1}
+        onClick={() => onPage(page - 1)}
+      >
+        Previous records
+      </Button>
+      <span>
+        Page {page} � {count} records � 100 per page
+      </span>
+      <Button
+        variant="outline"
+        disabled={count < 100}
+        onClick={() => onPage(page + 1)}
+      >
+        Next records
+      </Button>
+    </div>
+  );
+}
 function BalanceTable({ rows }: { rows: any[] }) {
   return (
     <DataTable
       rows={rows}
       columns={[
         col("material", "Material"),
+        col("workOrderNumber", "Work order"),
+        col("itemCode", "Item code"),
         col("uom", "UOM"),
         col("ordered", "Ordered", number),
         col("supplied", "Supplied", number),
@@ -3210,223 +3613,6 @@ function OperationForm({
         </Button>
       </div>
     </form>
-  );
-}
-function Procurement({
-  data,
-  api,
-  base,
-  can,
-  items,
-  setForm,
-  setError,
-}: {
-  data: any[];
-  api: Api;
-  base: string;
-  can: (p: string) => boolean;
-  items: Option[];
-  setForm: (f: FormSpec) => void;
-  setError: (e: string) => void;
-}) {
-  return (
-    <>
-      <Section
-        title="Procurement & dispatch"
-        action={
-          can("procurement.manage") ? (
-            <>
-              <Button
-                variant="outline"
-                onClick={() =>
-                  setForm({
-                    title: "Add supplier",
-                    path: "suppliers",
-                    fields: [
-                      { name: "name", label: "Supplier name" },
-                      {
-                        name: "email",
-                        label: "Email",
-                        type: "email",
-                        required: false,
-                      },
-                      {
-                        name: "taxId",
-                        label: "Tax registration",
-                        required: false,
-                      },
-                    ],
-                  })
-                }
-              >
-                Supplier
-              </Button>
-              <Button
-                onClick={async () => {
-                  try {
-                    const suppliers = await api("suppliers");
-                    setForm({
-                      title: "Create purchase order",
-                      path: base + "purchase-orders",
-                      fields: [
-                        { name: "number", label: "PO number" },
-                        {
-                          name: "supplierId",
-                          label: "Supplier",
-                          options: suppliers.map((s: any) => ({
-                            value: s.id,
-                            label: s.name,
-                          })),
-                        },
-                        {
-                          name: "boqItemId",
-                          label: "Material",
-                          options: items,
-                        },
-                        {
-                          name: "quantity",
-                          label: "Purchase quantity",
-                          type: "number",
-                          step: "0.0001",
-                        },
-                        {
-                          name: "rate",
-                          label: "Unit rate",
-                          type: "number",
-                          step: "0.01",
-                        },
-                      ],
-                      build: ({ boqItemId, quantity, rate, ...v }) => ({
-                        ...v,
-                        lines: [{ boqItemId, quantity, rate }],
-                      }),
-                    });
-                  } catch (e) {
-                    setError((e as Error).message);
-                  }
-                }}
-              >
-                <Plus size={14} />
-                Purchase order
-              </Button>
-            </>
-          ) : undefined
-        }
-      />
-      {data.map((po) => (
-        <section className="card order-card" key={po.id}>
-          <div className="order-heading">
-            <div>
-              <h2>{po.number}</h2>
-              <p className="muted">{po.supplier.name}</p>
-            </div>
-            <div className="heading-actions">
-              {status(po.status)}
-              {po.status === "DRAFT" && can("project.approve") && (
-                <Button
-                  onClick={() =>
-                    setForm({
-                      title: "Approve purchase order",
-                      path: base + `purchase-orders/${po.id}/approve`,
-                      fields: [],
-                    })
-                  }
-                >
-                  Approve
-                </Button>
-              )}
-            </div>
-          </div>
-          {po.lines.map((l: any) => (
-            <div className="po-line" key={l.id}>
-              <div>
-                <b>{l.boqItem.material.name}</b>
-                <p>
-                  {number(l.quantity)} ordered · {l.dispatches.length} dispatch
-                  records
-                </p>
-              </div>
-              {po.status === "APPROVED" && can("procurement.manage") && (
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setForm({
-                      title: "Record dispatch",
-                      path: base + "dispatches",
-                      fields: [
-                        { name: "challan", label: "Delivery challan" },
-                        {
-                          name: "quantity",
-                          label: "Dispatched quantity",
-                          type: "number",
-                          step: "0.0001",
-                        },
-                      ],
-                      build: (v) => ({ ...v, purchaseLineId: l.id }),
-                    })
-                  }
-                >
-                  Dispatch
-                </Button>
-              )}
-              <div className="dispatch-list">
-                {l.dispatches.map((d: any) => (
-                  <div key={d.id}>
-                    <span>
-                      {d.challan} · {number(d.quantity)} dispatched ·{" "}
-                      {d.receipts.length} receipts
-                    </span>
-                    {can("stock.create") && (
-                      <Button
-                        variant="ghost"
-                        onClick={() =>
-                          setForm({
-                            title: "Receive dispatched goods",
-                            path: base + "goods-receipts",
-                            fields: [
-                              { name: "reference", label: "Receipt reference" },
-                              {
-                                name: "accepted",
-                                label: "Accepted quantity",
-                                type: "number",
-                                step: "0.01",
-                              },
-                              {
-                                name: "damaged",
-                                label: "Damaged quantity",
-                                type: "number",
-                                step: "0.01",
-                                defaultValue: "0",
-                              },
-                              {
-                                name: "rejected",
-                                label: "Rejected quantity",
-                                type: "number",
-                                step: "0.01",
-                                defaultValue: "0",
-                              },
-                            ],
-                            build: (v) => ({ ...v, dispatchId: d.id }),
-                          })
-                        }
-                      >
-                        Receive
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </section>
-      ))}
-      {!data.length && (
-        <Empty
-          title="No purchase orders yet"
-          text="Add a supplier and create a purchase order against an approved BOQ."
-        />
-      )}
-    </>
   );
 }
 function ImportForm({

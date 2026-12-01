@@ -163,14 +163,21 @@ test("organization completes setup, import, receipt, independent installation ap
   await expect(
     row.getByRole("cell", { name: "308", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Supply", exact: true }).click();
   await page
-    .getByRole("button", { name: "Goods receipt", exact: true })
+    .getByRole("button", { name: "Supply", exact: true })
+    .last()
+    .click();
+  await page
+    .getByRole("button", { name: "Record supply", exact: true })
     .click();
   modal = page.getByRole("dialog");
   await modal.getByLabel("Material / BOQ item").selectOption({ index: 1 });
-  await modal.getByLabel("Quantity", { exact: false }).fill("100");
+  await modal.getByLabel("Accepted quantity", { exact: false }).fill("100");
   await modal.getByLabel("Delivery / challan reference").fill("BROWSER-DC-01");
+  await modal.getByLabel("Delivery date").fill("2026-10-01");
+  await modal.getByLabel("Supplied by / sender").fill("Materials vendor");
+  await modal.getByLabel("Received and checked by").fill("Storekeeper");
+  await modal.getByLabel("Delivery location / store").fill("Basement store");
   await modal.getByRole("button", { name: "Confirm & save" }).click();
   await expect(modal).not.toBeVisible();
   await expect(page.getByText("receipt:BROWSER-DC-01")).toBeVisible();
@@ -437,6 +444,9 @@ test("organization completes setup, import, receipt, independent installation ap
     .selectOption({ index: 1 });
   await reportModal.getByLabel("Installed quantity").fill("40");
   await reportModal.getByLabel("Floor / zone / area").fill("Basement A");
+  await reportModal
+    .getByLabel("Site visitor / installer / team")
+    .fill("Site Engineer");
   await reportModal.getByLabel("Progress date").fill("2026-10-01");
   await reportModal.getByRole("button", { name: "Confirm & save" }).click();
   await expect(reportModal).not.toBeVisible();

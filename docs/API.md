@@ -48,21 +48,22 @@ POST `/projects/:id/imports/confirm`: same source configuration plus workOrderId
 
 GET `/projects/:id/imports`; POST `/projects/:id/imports/:batch/reverse` with reason. Downstream stock, installation or invoice records block reversal.
 
-## Procurement and stock
+## Supply and stock
 
-- GET/POST `/suppliers`: name,email,taxId.
-- GET/POST `/projects/:id/purchase-orders`: supplierId,number,lines[{boqItemId,quantity,rate}].
-- POST `/projects/:id/purchase-orders/:po/approve`.
-- POST `/projects/:id/dispatches`: purchaseLineId,challan,quantity.
-- POST `/projects/:id/goods-receipts`: dispatchId,reference,accepted,damaged,rejected,reason. Only accepted quantities add stock; partial receipts cannot exceed dispatch.
-- POST `/projects/:id/receipts`: boqItemId,quantity,reference,notes; independently accepted receipt with a delivery reference.
+Purchase-order, supplier, dispatch and dispatch-receipt routes are retired; historical data remains stored. Supply is recorded directly against an approved BOQ.
+
+- POST `/projects/:id/receipts`: boqItemId,quantity (accepted),reference,notes, optional details `{deliveryDate,suppliedBy,receivedBy,deliveryLocation,vehicleNumber,transporter,damaged,rejected,conditionNotes}`. Details are required by the new UI; older integrations may omit the object. Accepted, damaged and rejected quantities support material precision. A zero accepted quantity is allowed only when damaged/rejected goods are recorded. Only accepted goods increase stock and billing eligibility. Delivery dates cannot be in the future (IST); damaged or rejected goods require condition notes. Material/reference duplicates are blocked.
 - POST `/projects/:id/returns`: boqItemId,quantity,reference,reason. Cannot consume installed or billed quantities.
-- GET `/projects/:id/movements`: latest 100 immutable movement records.
-- GET `/projects/:id/balances?asOf=YYYY-MM-DD`: opening plus ledger totals, pending quantities and unbilled quantities. Contract baseline is current; posted movements are filtered by posting date.
+- GET `/projects/:id/movements?page=1`: immutable ledger including delivery details and recorder name. Dates distinguish actual delivery/effective date from posting time.
+- GET `/projects/:id/balances?asOf=YYYY-MM-DD`: opening plus effective ledger totals, pending quantities and unbilled quantities. Contract baseline is current.
 
 ## Installation
 
 GET/POST `/projects/:id/installations`: boqItemId,quantity,area,reportDate,notes. Creates a draft. POST `/projects/:id/installations/:entry/transition`: status,version,reason. DRAFT→SUBMITTED→VERIFIED→APPROVED. Independent reviewer required. REJECTED requires a reason. Approved records may be REVERSED when billing allocations permit. Quantities are consumed only at approval; stock and approval commit together.
+
+Installation `details` optionally captures `{visitedBy,contractor,siteVisitId,workHours,amountPaid,paidTo,paymentReference,paymentPurpose,pendingWork}`. The UI requires visitor identity. Nonzero site payments require payee, voucher and purpose; voucher references cannot repeat within the organization. Site expenses do not count as customer receipts. Linked attendance must belong to the project, match the report date, and belong to the author unless an installation approver records it. GET `/projects/:id/site-visits?page=1` returns project attendance with visitor names and GPS verification. Installation lists include author and approver names.
+
+Supply movements, installation reports, attendance visits, invoices and payments accept `page` (default 1), with 100 records per page and stable timestamp/ID ordering. Other list limits remain unchanged.
 
 ## Billing
 
@@ -80,7 +81,7 @@ GET/POST `/projects/:id/installations`: boqItemId,quantity,area,reportDate,notes
 - POST `/projects/:id/documents/:doc/complete`: validates stored metadata and queues scan.
 - GET `/projects/:id/documents/:doc/download`: returns a one-minute private signed S3 URL, or a Drive `contentPath` and `name`, only for CLEAN files. GET the returned Drive `contentPath` using the same session and organization header to receive an attachment. Scanner verifies magic bytes and writes verified bytes to a separate object/file. Credentials and Drive permissions are never sent to the browser.
 - GET `/dashboard`: filters projectId,clientId,city,manager,status. Totals and value-weighted progress use authorized records.
-- GET `/projects/:id/export?asOf=...`: Excel workbook with project metadata, material quantities and billing reconciliation.
+- GET `/projects/:id/export?asOf=...`: Excel workbook with project metadata, material quantities, billing reconciliation, complete supply and installation registers, site visits and customer receipts. Registers are not limited to the current UI page. Installation status is labeled as current for historical exports.
 - GET `/projects/:id/export.pdf?asOf=...`: PDF project progress and billing report.
 
 Some list endpoints currently cap at 100 records; full pagination across all modules and fully typed request/response OpenAPI schemas are remaining work. Do not interpret the generated route index as full schema documentation.

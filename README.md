@@ -1,6 +1,6 @@
 # Fieldwork - Project Operations Portal
 
-A pnpm monorepo with a working Next.js application, NestJS REST API and MongoDB persistence. The implemented operational path covers client/project setup, work orders and BOQ, confirmed historical tracker imports, procurement/dispatch/receipts, an immutable project stock ledger, installation approval and reversal, quantity-limited invoicing, partial payment, tasks and reports.
+A pnpm monorepo with a working Next.js application, NestJS REST API and MongoDB persistence. The implemented operational path covers client/project setup, work orders and BOQ, confirmed historical tracker imports, direct material supply and delivery records, an immutable project stock ledger, installation approval and reversal, quantity-limited invoicing, partial payment, tasks and reports.
 
 **This is an implemented and tested operational baseline. It does not yet fulfill the entire master specification or qualify as production-ready.** See [delivery status and remaining requirements](docs/STATUS.md) before using it for live business operations.
 
@@ -52,3 +52,7 @@ Browser tests require the local API/web and Microsoft Edge (or change the Playwr
 - [Production-readiness and UAT checklist](docs/PRODUCTION_READINESS.md)
 
 No credentials are committed. Local `.env`, database files, test outputs and screenshots are ignored. For hosted development or deployment, set `DATABASE_URL` to an authenticated MongoDB replica set or Atlas cluster.
+
+Project operations use direct material supply: a purchase order is no longer required and purchase/dispatch routes are retired. Supply records capture accepted, damaged and rejected quantities, delivery date and challan, sender, receiver, location and transport details. Only accepted quantities increase stock. Installation reports capture visitors, agency, working hours, optional attendance links, site payments and pending work; only approved quantities affect stock and billing. The billing screen shows material eligibility, invoice breakdowns and customer receipts separately from installation site expenses.
+
+Existing historical purchase data is retained in storage. Optional detail fields allow older stock and installation records to remain readable; missing values display as unknown. Regenerate the Prisma client after pulling this change (`pnpm db:generate`) and restart the API/web. These additions are optional MongoDB JSON fields; no historical backfill is required. Site payments are operational report entries, not an accounts-payable ledger, and should be recorded once per voucher on one installation report.

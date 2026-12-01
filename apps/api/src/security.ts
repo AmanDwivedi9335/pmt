@@ -94,14 +94,22 @@ export class Security {
     });
     if (!membership?.active)
       throw new ForbiddenException("Organization access denied");
-    if (!membership.role.permissions.includes(permission))
+    // Older supply staff roles retain access after retiring the purchase workflow.
+    const effectivePermissions = [
+      ...new Set(
+        membership.role.permissions.flatMap((p) =>
+          p === "procurement.manage" ? [p, "stock.create"] : [p],
+        ),
+      ),
+    ];
+    if (!effectivePermissions.includes(permission))
       throw new ForbiddenException(`Permission required: ${permission}`);
     const ctx = {
       userId: session.userId,
       orgId,
       membershipId: membership.id,
       roleName: membership.role.name,
-      permissions: membership.role.permissions,
+      permissions: effectivePermissions,
       allProjects: membership.role.permissions.includes("organization.manage"),
     };
     if (projectId) await this.project(ctx, parse(uuid, projectId));

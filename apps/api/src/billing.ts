@@ -28,6 +28,7 @@ export class BillingController {
     @Req() req: Request,
     @Param("id") id: string,
     @Query("asOf") cutoff?: string,
+    @Query("page") page?: string,
   ) {
     const ctx = await this.security.context(req, "project.view", id),
       asOf = cutoff
@@ -39,8 +40,12 @@ export class BillingController {
         lines: { include: { boqItem: { include: { material: true } } } },
         allocations: { where: { createdAt: { lte: asOf } } },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 100,
+      skip:
+        (parse(z.coerce.number().int().min(1).max(100000).default(1), page) -
+          1) *
+        100,
     });
     return invoices.map((i) => {
       const paid = i.allocations.reduce(
@@ -260,13 +265,22 @@ export class BillingController {
   @Get("payments") async payments(
     @Req() req: Request,
     @Param("id") id: string,
+    @Query("page") page?: string,
   ) {
     const ctx = await this.security.context(req, "project.view", id);
     return this.db.payment.findMany({
       where: { orgId: ctx.orgId, projectId: id },
-      include: { allocations: true },
-      orderBy: { createdAt: "desc" },
+      include: {
+        allocations: {
+          include: { invoice: { select: { number: true, kind: true } } },
+        },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 100,
+      skip:
+        (parse(z.coerce.number().int().min(1).max(100000).default(1), page) -
+          1) *
+        100,
     });
   }
   @Post("payments") async payment(

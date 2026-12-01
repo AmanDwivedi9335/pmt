@@ -26,7 +26,6 @@ import { TeamsController } from "./teams";
 import { ProjectsController } from "./projects";
 import { ImportsController } from "./imports";
 import { Operations, OperationsController } from "./operations";
-import { ProcurementController } from "./procurement";
 import { BillingController } from "./billing";
 import {
   CollaborationController,
@@ -119,7 +118,6 @@ class HealthController {
     ProjectsController,
     ImportsController,
     OperationsController,
-    ProcurementController,
     BillingController,
     CollaborationController,
     StaffWorkspaceController,

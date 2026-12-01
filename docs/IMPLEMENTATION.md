@@ -11,7 +11,7 @@ Node 22 LTS, pnpm workspace, Next.js App Router and NestJS modular monolith. Mon
 1. Database, sessions, invitation/reset, tenant permissions, audit, authenticated shell; unit and real MongoDB API tests.
 2. Clients/projects/sites/contacts/work orders/BOQ with versions and lifecycle checks.
 3. Preview/confirm import, source hash, opening balances and reconciliation; no invented historical events.
-4. Atomic stock ledger, procurement/receipts, idempotency, concurrency tests.
+4. Atomic stock ledger, direct supply/receipts, idempotency, concurrency tests.
 5. Installation submission/verification/approval and controlled reversal.
 6. Atomic invoice allocation and partial payment, exact tax/retention calculations.
 7. Tasks, private documents, outbox, authorized aggregates and UI.

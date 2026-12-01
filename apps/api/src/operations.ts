@@ -17,6 +17,12 @@ import { Prisma } from "@prisma/client";
 import { Db } from "./db";
 import { Security, audit, parse, hash, type Context } from "./security";
 import { z, uuid, quantity, day, balances, Decimal } from "@pmt/shared";
+import {
+  supplyDetails,
+  installationDetails,
+  nonnegativeQuantity,
+  isFutureDay,
+} from "./operational-details";
 export type Tx = Prisma.TransactionClient;
 @Injectable()
 export class Operations {
@@ -143,6 +149,10 @@ export class Operations {
     return {
       id: item.id,
       material: item.material.name,
+      workOrderNumber: item.workOrder.number,
+      itemCode: item.itemCode,
+      itemType: item.itemType,
+      location: item.location,
       sku: item.material.sku,
       uom: item.material.uom,
       supplyRate: item.supplyRate.toString(),
@@ -188,14 +198,35 @@ export class OperationsController {
       );
     });
   }
-  @Get("movements") async ledger(@Req() req: Request, @Param("id") id: string) {
+  @Get("movements") async ledger(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Query("page") page?: string,
+  ) {
     const ctx = await this.security.context(req, "project.view", id);
-    return this.db.stockMovement.findMany({
+    const rows = await this.db.stockMovement.findMany({
       where: { orgId: ctx.orgId, projectId: id },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 100,
-      include: { boqItem: { include: { material: true } } },
+      skip:
+        (parse(z.coerce.number().int().min(1).max(100000).default(1), page) -
+          1) *
+        100,
+      include: {
+        boqItem: {
+          include: { material: true, workOrder: { select: { number: true } } },
+        },
+      },
     });
+    const users = await this.db.user.findMany({
+      where: { id: { in: [...new Set(rows.map((row) => row.actorId))] } },
+      select: { id: true, name: true },
+    });
+    return rows.map((row) => ({
+      ...row,
+      actorName:
+        users.find((user) => user.id === row.actorId)?.name || "Former user",
+    }));
   }
   @Post("receipts") async receipt(
     @Req() req: Request,
@@ -206,21 +237,40 @@ export class OperationsController {
       input = parse(
         z.object({
           boqItemId: uuid,
-          quantity,
+          quantity: nonnegativeQuantity,
           reference: z.string().trim().min(2).max(100),
           notes: z.string().max(1000).default(""),
+          details: supplyDetails.optional(),
         }),
         body,
       );
     return this.ops.idempotent(ctx, req, input, `receipt:${id}`, async (tx) => {
+      const delivered = new Decimal(input.quantity)
+        .plus(input.details?.damaged || "0")
+        .plus(input.details?.rejected || "0");
+      if (delivered.lte(0))
+        throw new ConflictException("Delivery must contain goods");
+      if (input.details && isFutureDay(input.details.deliveryDate))
+        throw new ConflictException("Delivery date cannot be in the future");
       const item = await this.ops.writable(
           tx,
           ctx,
           id,
           input.boqItemId,
-          input.quantity,
+          delivered.toFixed(),
         ),
         b = await this.ops.balance(tx, ctx, id, item.id);
+      if (item.itemType === "SERVICE")
+        throw new ConflictException("Services cannot be supplied as materials");
+      for (const q of [
+        input.quantity,
+        input.details?.damaged || "0",
+        input.details?.rejected || "0",
+      ])
+        if (new Decimal(q).decimalPlaces() > item.material.precision)
+          throw new ConflictException(
+            "Quantity exceeds configured material precision",
+          );
       if (new Decimal(b.supplied).plus(input.quantity).gt(b.ordered))
         throw new ConflictException(
           "Receipt exceeds approved ordered quantity",
@@ -249,6 +299,14 @@ export class OperationsController {
           reference,
           reason: input.notes || "Accepted goods receipt",
           actorId: ctx.userId,
+          ...(input.details
+            ? {
+                details: { ...input.details, delivered: delivered.toFixed() },
+                effectiveAt: new Date(
+                  `${input.details.deliveryDate}T00:00:00+05:30`,
+                ),
+              }
+            : {}),
         },
       });
       await audit(tx, ctx, "stock.received", movement.id, {
@@ -312,14 +370,89 @@ export class OperationsController {
   @Get("installations") async installations(
     @Req() req: Request,
     @Param("id") id: string,
+    @Query("page") page?: string,
   ) {
     const ctx = await this.security.context(req, "project.view", id);
-    return this.db.installation.findMany({
+    const rows = await this.db.installation.findMany({
       where: { orgId: ctx.orgId, projectId: id },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 100,
-      include: { boqItem: { include: { material: true } } },
+      skip:
+        (parse(z.coerce.number().int().min(1).max(100000).default(1), page) -
+          1) *
+        100,
+      include: {
+        boqItem: {
+          include: { material: true, workOrder: { select: { number: true } } },
+        },
+      },
     });
+    const users = await this.db.user.findMany({
+      where: {
+        id: {
+          in: [
+            ...new Set(
+              rows.flatMap((row) => [
+                row.createdBy,
+                ...(row.approvedBy ? [row.approvedBy] : []),
+              ]),
+            ),
+          ],
+        },
+      },
+      select: { id: true, name: true },
+    });
+    return rows.map((row) => ({
+      ...row,
+      createdByName:
+        users.find((user) => user.id === row.createdBy)?.name || "Former user",
+      approvedByName:
+        users.find((user) => user.id === row.approvedBy)?.name || "—",
+    }));
+  }
+  @Get("site-visits") async siteVisits(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Query("page") page?: string,
+  ) {
+    const ctx = await this.security.context(req, "project.view", id);
+    const rows = await this.db.siteVisit.findMany({
+      where: {
+        orgId: ctx.orgId,
+        OR: [{ punchProjectId: id }, { projectIds: { has: id } }],
+      },
+      orderBy: [{ punchedInAt: "desc" }, { id: "desc" }],
+      take: 100,
+      skip:
+        (parse(z.coerce.number().int().min(1).max(100000).default(1), page) -
+          1) *
+        100,
+    });
+    const staff = await this.db.membership.findMany({
+      where: {
+        orgId: ctx.orgId,
+        id: { in: rows.map((row) => row.membershipId) },
+      },
+      select: { id: true, user: { select: { name: true } } },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      membershipId: row.membershipId,
+      punchedInAt: row.punchedInAt,
+      punchedOutAt: row.punchedOutAt,
+      // Project registers need attendance outcomes, not private GPS coordinates
+      // or the identifiers of other projects visited by this employee.
+      punchInLocation: {
+        verification: {
+          status:
+            (row.punchInLocation as { verification?: { status?: string } })
+              .verification?.status || "UNCONFIGURED",
+        },
+      },
+      visitorName:
+        staff.find((member) => member.id === row.membershipId)?.user.name ||
+        "Former team member",
+    }));
   }
   @Post("installations") async create(
     @Req() req: Request,
@@ -334,6 +467,7 @@ export class OperationsController {
           area: z.string().trim().min(1).max(200),
           reportDate: day,
           notes: z.string().max(4000).default(""),
+          details: installationDetails.optional(),
         }),
         body,
       );
@@ -344,8 +478,59 @@ export class OperationsController {
       `installation:${id}`,
       async (tx) => {
         await this.ops.writable(tx, ctx, id, input.boqItemId, input.quantity);
-        if (new Date(input.reportDate) > new Date())
+        if (isFutureDay(input.reportDate))
           throw new ConflictException("Progress date cannot be in the future");
+        if (input.details?.siteVisitId) {
+          const visit = await tx.siteVisit.findFirst({
+            where: {
+              id: input.details.siteVisitId,
+              orgId: ctx.orgId,
+              OR: [{ punchProjectId: id }, { projectIds: { has: id } }],
+            },
+          });
+          if (!visit)
+            throw new ConflictException(
+              "Site visit does not belong to this project",
+            );
+          const member = await tx.membership.findFirst({
+            where: { id: visit.membershipId, orgId: ctx.orgId },
+          });
+          if (
+            !ctx.permissions.includes("installation.approve") &&
+            member?.userId !== ctx.userId
+          )
+            throw new ConflictException("Select your own attendance visit");
+          const visitDay = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Kolkata",
+          }).format(visit.punchedInAt);
+          const endDay = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Kolkata",
+          }).format(visit.punchedOutAt || new Date());
+          if (input.reportDate < visitDay || input.reportDate > endDay)
+            throw new ConflictException(
+              "Progress date must fall within the linked site visit",
+            );
+        }
+        if (input.details && new Decimal(input.details.amountPaid).gt(0)) {
+          const reports = await tx.installation.findMany({
+            where: { orgId: ctx.orgId },
+            select: { details: true },
+          });
+          if (
+            reports.some((report) => {
+              const details = report.details as {
+                paymentReference?: string;
+              } | null;
+              return (
+                details?.paymentReference?.toLowerCase() ===
+                input.details!.paymentReference.toLowerCase()
+              );
+            })
+          )
+            throw new ConflictException(
+              "This site payment voucher is already recorded on another installation report",
+            );
+        }
         const row = await tx.installation.create({
           data: {
             orgId: ctx.orgId,

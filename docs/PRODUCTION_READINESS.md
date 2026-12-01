@@ -8,7 +8,7 @@ The portal must not be declared production-ready until all applicable items have
 - [ ] Reconcile the original Bagmane workbook and confirm source metadata, date formats, receipt assumptions and billed opening quantities.
 - [ ] Approve UOM precision, rates, GST rules, invoice numbering, currency, retention, certification and exceptional workflows.
 - [ ] Confirm location/warehouse inventory needs before posting any real stock; current implementation pools project stock.
-- [ ] Complete role-by-role UAT for administrators, managers, engineers, procurement, stores, accounts, management and client viewers.
+- [ ] Complete role-by-role UAT for administrators, managers, engineers, supply coordinators, stores, accounts, management and client viewers.
 
 ## Acceptance workflow
 
