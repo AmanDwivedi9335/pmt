@@ -28,6 +28,33 @@ import {
 } from "@pmt/shared";
 const text = z.string().trim().min(1).max(200);
 const date = day.transform((v) => new Date(v));
+const boqInput = z.object({
+  materialId: uuid.optional(),
+  material: z
+    .object({
+      sku: text,
+      name: text,
+      category: text.default("General"),
+      uom: text,
+      precision: z.number().int().min(0).max(4).default(0),
+    })
+    .optional(),
+  ordered: quantity,
+  supplyRate: money,
+  installationRate: money,
+  taxRate: money
+    .default("0")
+    .refine((v) => new Decimal(v).lte(100), "Tax cannot exceed 100%"),
+  itemType: z.enum(["PRODUCT", "SERVICE", "PRODUCT_SERVICE"]).optional(),
+  itemCode: z.string().trim().max(100).optional(),
+  description: z.string().trim().max(4000).optional(),
+  hsnSac: z.string().trim().max(20).optional(),
+  location: z.string().trim().max(200).optional(),
+  notes: z.string().trim().max(4000).optional(),
+  reason: z.string().trim().min(3).max(1000),
+  orderVersion: z.number().int().positive().optional(),
+  version: z.number().int().positive().optional(),
+});
 const projectInput = z.object({
   name: text,
   code: text,
@@ -406,7 +433,6 @@ export class ProjectsController {
     return this.db.material.findMany({
       where: { orgId: ctx.orgId },
       orderBy: { name: "asc" },
-      take: 100,
     });
   }
   @Post("materials") async material(
@@ -448,6 +474,15 @@ export class ProjectsController {
     const ctx = await this.security.context(req, "workorder.manage", id),
       input = parse(z.object({ number: text }), body);
     return this.db.serial(async (tx) => {
+      const project = await this.security.project(ctx, id);
+      if (["CLOSED", "CANCELLED"].includes(project.status))
+        throw new ConflictException("Historical projects are locked");
+      if (
+        await tx.workOrder.findFirst({
+          where: { projectId: id, number: input.number },
+        })
+      )
+        throw new ConflictException("This work order number already exists");
       const row = await tx.workOrder.create({
         data: { orgId: ctx.orgId, projectId: id, ...input },
       });
@@ -461,37 +496,135 @@ export class ProjectsController {
     @Param("wo") wo: string,
     @Body() body: unknown,
   ) {
-    const ctx = await this.security.context(req, "workorder.manage", id),
-      input = parse(
-        z.object({
-          materialId: uuid,
-          ordered: quantity,
-          supplyRate: money,
-          installationRate: money,
-          taxRate: money.default("0"),
-          reason: z.string().min(3).max(1000),
-        }),
-        body,
-      );
+    return this.saveBoq(req, id, wo, body);
+  }
+  @Patch("projects/:id/work-orders/:wo/items/:item") async editItem(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Param("wo") wo: string,
+    @Param("item") item: string,
+    @Body() body: unknown,
+  ) {
+    return this.saveBoq(req, id, wo, body, parse(uuid, item));
+  }
+  private async saveBoq(
+    req: Request,
+    id: string,
+    wo: string,
+    body: unknown,
+    itemId?: string,
+  ) {
+    const ctx = await this.security.context(req, "workorder.manage", id);
+    const input = parse(boqInput, body);
+    if (!itemId && Boolean(input.materialId) === Boolean(input.material))
+      throw new ConflictException("Select a catalog item or enter a new item");
     return this.db.serial(async (tx) => {
+      const project = await tx.project.findFirstOrThrow({
+        where: { id, orgId: ctx.orgId },
+      });
+      if (["CLOSED", "CANCELLED"].includes(project.status))
+        throw new ConflictException("Historical projects are locked");
       const order = await tx.workOrder.findFirst({
-          where: { id: parse(uuid, wo), projectId: id, orgId: ctx.orgId },
-          include: { items: true },
-        }),
-        material = await tx.material.findFirst({
-          where: { id: input.materialId, orgId: ctx.orgId, active: true },
-        });
-      if (!order || !material)
-        throw new NotFoundException("Work order or material not found");
-      if (order.approvedAt)
+        where: { id: parse(uuid, wo), projectId: id, orgId: ctx.orgId },
+        include: { items: true },
+      });
+      if (!order) throw new NotFoundException("Work order not found");
+      if (
+        input.orderVersion !== undefined &&
+        input.orderVersion !== order.version
+      )
         throw new ConflictException(
-          "Approved work orders require a controlled variation",
+          "Work order changed. Reload before saving.",
+        );
+      const existing = itemId
+        ? order.items.find((item) => item.id === itemId)
+        : undefined;
+      if (itemId && !existing)
+        throw new NotFoundException("BOQ item not found");
+      if (existing && (!input.version || input.version !== existing.version))
+        throw new ConflictException("BOQ item changed. Reload before saving.");
+      if (
+        existing &&
+        (input.material ||
+          (input.materialId && input.materialId !== existing.materialId))
+      )
+        throw new ConflictException(
+          "The catalog item cannot be replaced. Add a separate BOQ item.",
+        );
+      let material;
+      if (!existing && input.material && !input.materialId) {
+        if (
+          await tx.material.findFirst({
+            where: { orgId: ctx.orgId, sku: input.material.sku },
+          })
+        )
+          throw new ConflictException(
+            "This SKU already exists. Select it from the catalog.",
+          );
+        material = await tx.material.create({
+          data: {
+            ...input.material,
+            orgId: ctx.orgId,
+            description: input.description || "",
+            standardRate:
+              input.itemType === "SERVICE"
+                ? input.installationRate
+                : input.supplyRate,
+            taxRate: input.taxRate,
+          },
+        });
+      } else {
+        material = await tx.material.findFirst({
+          where: {
+            id: existing?.materialId || input.materialId || "",
+            orgId: ctx.orgId,
+            ...(!existing ? { active: true } : {}),
+          },
+        });
+      }
+      if (!material)
+        throw new NotFoundException(
+          "Select a product or service from the catalog, or enter a new item",
+        );
+      if (
+        !existing &&
+        order.items.some((item) => item.materialId === material.id)
+      )
+        throw new ConflictException(
+          "This item is already on the order. Edit its BOQ line instead.",
         );
       if (
         new Decimal(input.ordered).decimalPlaces() > material.precision ||
         new Decimal(input.taxRate).gt(100)
       )
         throw new ConflictException("Invalid material precision or tax rate");
+      const itemType =
+        input.itemType || existing?.itemType || "PRODUCT_SERVICE";
+      if (itemType === "PRODUCT" && new Decimal(input.installationRate).gt(0))
+        throw new ConflictException(
+          "Products use the supply rate; service / installation rate must be zero",
+        );
+      if (itemType === "SERVICE" && new Decimal(input.supplyRate).gt(0))
+        throw new ConflictException(
+          "Services use the service / installation rate; supply rate must be zero",
+        );
+      if (
+        existing &&
+        (new Decimal(input.ordered).lt(existing.ordered) ||
+          itemType !== (existing.itemType || "PRODUCT_SERVICE"))
+      ) {
+        const activity = await Promise.all([
+          tx.stockMovement.count({ where: { boqItemId: existing.id } }),
+          tx.installation.count({ where: { boqItemId: existing.id } }),
+          tx.invoiceLine.count({ where: { boqItemId: existing.id } }),
+          tx.purchaseLine.count({ where: { boqItemId: existing.id } }),
+          tx.openingBalance.count({ where: { boqItemId: existing.id } }),
+        ]);
+        if (activity.some(Boolean))
+          throw new ConflictException(
+            "Quantity cannot be reduced and item type cannot change after procurement, progress or billing has been recorded",
+          );
+      }
       await tx.workOrderRevision.create({
         data: {
           workOrderId: wo,
@@ -500,15 +633,37 @@ export class ProjectsController {
           reason: input.reason,
         },
       });
-      const { reason, ...fields } = input;
-      const row = await tx.boqItem.create({
-        data: { orgId: ctx.orgId, workOrderId: wo, ...fields },
-      });
+      const {
+        reason,
+        materialId: _materialId,
+        material: _material,
+        version: _version,
+        orderVersion: _orderVersion,
+        ...fields
+      } = input;
+      const row = existing
+        ? await tx.boqItem.update({
+            where: { id: existing.id },
+            data: { ...fields, itemType, version: { increment: 1 } },
+          })
+        : await tx.boqItem.create({
+            data: {
+              orgId: ctx.orgId,
+              workOrderId: wo,
+              materialId: material.id,
+              ...fields,
+              itemType,
+            },
+          });
       await tx.workOrder.update({
         where: { id: wo },
-        data: { version: { increment: 1 } },
+        data: { version: { increment: 1 }, approvedAt: null },
       });
-      await audit(tx, ctx, "boq.created", row.id, { reason });
+      await audit(tx, ctx, existing ? "boq.updated" : "boq.created", row.id, {
+        reason,
+        workOrderId: wo,
+        requiresApproval: Boolean(order.approvedAt),
+      });
       return row;
     });
   }
@@ -516,14 +671,28 @@ export class ProjectsController {
     @Req() req: Request,
     @Param("id") id: string,
     @Param("wo") wo: string,
+    @Body() body: unknown,
   ) {
     const ctx = await this.security.context(req, "project.approve", id);
+    const input = parse(
+      z.object({ version: z.number().int().positive().optional() }),
+      body || {},
+    );
     return this.db.serial(async (tx) => {
+      const project = await tx.project.findFirstOrThrow({
+        where: { id, orgId: ctx.orgId },
+      });
+      if (["CLOSED", "CANCELLED"].includes(project.status))
+        throw new ConflictException("Historical projects are locked");
       const order = await tx.workOrder.findFirst({
         where: { id: parse(uuid, wo), projectId: id, orgId: ctx.orgId },
         include: { items: true },
       });
       if (!order) throw new NotFoundException("Work order not found");
+      if (input.version !== undefined && input.version !== order.version)
+        throw new ConflictException(
+          "Work order changed. Reload before approving.",
+        );
       if (!order.items.length || order.approvedAt)
         throw new ConflictException("Work order is empty or already approved");
       const row = await tx.workOrder.update({

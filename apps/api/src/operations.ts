@@ -156,6 +156,9 @@ export class Operations {
       ),
       supplyBilled: supplyBilled.toFixed(),
       installationBilled: installationBilled.toFixed(),
+      ...(item.itemType === "SERVICE"
+        ? { available: "0", pendingSupply: "0", supplyUnbilled: "0" }
+        : {}),
     };
   }
 }
@@ -429,7 +432,7 @@ export class OperationsController {
             "An independent reviewer must verify and approve this report",
           );
         if (input.status === "APPROVED" || input.status === "REVERSED") {
-          await this.ops.writable(
+          const item = await this.ops.writable(
             tx,
             ctx,
             id,
@@ -438,7 +441,10 @@ export class OperationsController {
           );
           const b = await this.ops.balance(tx, ctx, id, row.boqItemId);
           if (input.status === "APPROVED") {
-            if (new Decimal(row.quantity.toString()).gt(b.available))
+            if (
+              item.itemType !== "SERVICE" &&
+              new Decimal(row.quantity.toString()).gt(b.available)
+            )
               throw new ConflictException("Insufficient available stock");
             if (
               new Decimal(b.installed)

@@ -1952,3 +1952,179 @@ td {
   display: inline-block;
   margin-right: 12px;
 }
+
+.boq-page,
+.boq-editor,
+.boq-sections {
+  display: grid;
+  gap: 20px;
+}
+.boq-page .section-heading,
+.boq-editor .section-heading {
+  margin: 0;
+}
+.boq-page .section-heading p,
+.boq-editor .section-heading p {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.boq-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.boq-summary .card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+.boq-summary small {
+  color: var(--muted);
+}
+.boq-summary strong {
+  font-size: 21px;
+  overflow-wrap: anywhere;
+}
+.boq-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 2fr;
+  gap: 18px;
+}
+.boq-filters label {
+  margin: 0;
+}
+.boq-order {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.boq-order .badge {
+  margin-left: 10px;
+}
+.boq-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.boq-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+.boq-table th,
+.boq-table td {
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.boq-table th {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.boq-table td:first-child {
+  min-width: 220px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+.boq-table td small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.boq-table td:not(:first-child) {
+  white-space: nowrap;
+}
+.boq-table th:last-child,
+.boq-table td:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--panel);
+}
+.boq-editor > .button {
+  justify-self: start;
+}
+.boq-notice {
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 90%, #789369);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.boq-empty {
+  text-align: center;
+  padding: 40px;
+}
+.boq-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.boq-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: start;
+  gap: 20px;
+  margin-bottom: 24px;
+}
+.boq-sections {
+  min-width: 0;
+}
+.boq-sections h3 {
+  margin-bottom: 22px;
+}
+.boq-cost-preview {
+  position: sticky;
+  top: 20px;
+}
+.boq-cost-preview dl {
+  font-size: 12px;
+}
+.boq-cost-preview dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+.boq-cost-preview dd {
+  margin: 0;
+  font-weight: 600;
+}
+.boq-total {
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.boq-editor textarea {
+  resize: vertical;
+}
+@media (max-width: 1100px) {
+  .boq-editor-layout {
+    grid-template-columns: 1fr;
+  }
+  .boq-cost-preview {
+    position: static;
+  }
+  .boq-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .boq-filters,
+  .boq-summary {
+    grid-template-columns: 1fr;
+  }
+  .boq-page .section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .boq-page .heading-actions,
+  .boq-editor .form-actions {
+    flex-wrap: wrap;
+  }
+}

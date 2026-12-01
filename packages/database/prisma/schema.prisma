@@ -323,6 +323,12 @@ model BoqItem {
   supplyRate       String
   installationRate String
   taxRate          String           @default("0")
+  itemType         String?
+  itemCode         String?
+  description      String?
+  hsnSac           String?
+  location         String?
+  notes            String?
   version          Int              @default(1)
   openings         OpeningBalance[]
   movements        StockMovement[]

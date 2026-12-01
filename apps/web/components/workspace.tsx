@@ -61,6 +61,7 @@ import { Button, Modal } from "@pmt/ui";
 import SiteEngineerDashboard from "./site-engineer-dashboard";
 import AttendanceReport from "./attendance-report";
 import ProjectLocationPicker from "./project-location-picker";
+import ProjectBoq from "./project-boq";
 import { openDocument } from "../lib/document-download";
 import {
   documentTypes,
@@ -1803,23 +1804,28 @@ export default function Workspace({
                 />
               )}
               {activeTab === "BOQ" && (
-                <>
-                  <Section
-                    title="Bill of quantities"
-                    action={
-                      can("import.create") ? (
-                        <Button
-                          variant="outline"
-                          onClick={() => setImportOpen(true)}
-                        >
-                          <Upload size={14} />
-                          Import tracker
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                  <BalanceTable rows={data || []} />
-                </>
+                <ProjectBoq
+                  key={`${org}:${projectId}`}
+                  project={detail}
+                  api={api}
+                  canManage={can("workorder.manage")}
+                  canApprove={can("project.approve")}
+                  currency={currency}
+                  onRefresh={async () =>
+                    setDetail(await api(`projects/${projectId}`))
+                  }
+                  importAction={
+                    can("import.create") ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => setImportOpen(true)}
+                      >
+                        <Upload size={14} />
+                        Import tracker
+                      </Button>
+                    ) : undefined
+                  }
+                />
               )}
               {activeTab === "Supply" && (
                 <>
